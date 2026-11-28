@@ -10,6 +10,7 @@ local UserInputService: UserInputService = cloneref(game:GetService("UserInputSe
 local TextService: TextService = cloneref(game:GetService("TextService"))
 local Teams: Teams = cloneref(game:GetService("Teams"))
 local TweenService: TweenService = cloneref(game:GetService("TweenService"))
+local Lighting: Lighting = cloneref(game:GetService("Lighting"))
 
 local getgenv = getgenv or function()
     return shared
@@ -407,6 +408,7 @@ local Templates = {
 
         EnableSidebarResize = false,
         EnableCompacting = true,
+        TabSorting = true, -- click and drag tabs in the sidebar to reorder them
         DisableCompactingSnap = false,
         SidebarCompacted = false,
         MinContainerWidth = 256,
@@ -6487,6 +6489,105 @@ do
         return Element
     end
 
+    --// Adds a checkbox / toggle that turns the window into liquid glass.
+    -- Groupbox:SetLiquidGlass("Glass1", {
+    --     Title = "Liquid glass", ItIs = "checkbox", -- or "toggle"
+    --     Default = false,
+    --     Tint = {28, 32, 44}, Transparency = 0.42, PanelTransparency = 0.55, Blur = 14,
+    --     Slider = true,     -- adds a "Glass strength" slider (window transparency)
+    --     BlurSlider = true, -- adds a "Glass blur" slider
+    -- })
+    function Funcs:SetLiquidGlass(Idx, Info)
+        if self.Destroyed then return nil end
+
+        if typeof(Idx) == "table" and Info == nil then
+            Info, Idx = Idx, nil
+        end
+        Info = typeof(Info) == "table" and Info or {}
+        Idx = Idx or "LiquidGlass"
+
+        local Kind = string.lower(tostring(Info.ItIs or Info.Type or "checkbox"))
+        local GlassOptions = {
+            Tint = Info.Tint or Info.Colour,
+            Transparency = Info.Transparency,
+            PanelTransparency = Info.PanelTransparency,
+            Blur = Info.Blur,
+            Shine = Info.Shine,
+            Animated = Info.Animated,
+        }
+
+        local Element
+        local ElementInfo = {
+            Text = Info.Title or Info.Text or "Liquid glass",
+            Default = Info.Default or false,
+            Tooltip = Info.Tooltip,
+            Callback = function(Value)
+                local Window = Library.Window
+                if Window and Window.SetLiquidGlass then
+                    Window:SetLiquidGlass(Value, GlassOptions)
+                end
+                if Info.Callback then
+                    Info.Callback(Value)
+                end
+            end,
+        }
+
+        if Kind == "toggle" then
+            Element = self:AddToggle(Idx, ElementInfo)
+        else
+            Element = self:AddCheckbox(Idx, ElementInfo)
+        end
+
+        local function Reapply()
+            local Window = Library.Window
+            if Window and Window.SetLiquidGlass and Element and Element.Value then
+                Window:SetLiquidGlass(true, GlassOptions)
+            end
+        end
+
+        if Info.Slider then
+            self:AddSlider(tostring(Idx) .. "_Strength", {
+                Text = Info.SliderText or "Glass strength",
+                Default = math.floor((tonumber(Info.Transparency) or 0.42) * 100),
+                Min = 5,
+                Max = 90,
+                Rounding = 0,
+                Suffix = "%",
+                Callback = function(Value)
+                    GlassOptions.Transparency = Value / 100
+                    -- Panels follow the window pane, a bit more see-through
+                    GlassOptions.PanelTransparency = math.clamp(Value / 100 + 0.13, 0, 0.95)
+                    Reapply()
+                end,
+            })
+        end
+
+        if Info.BlurSlider then
+            self:AddSlider(tostring(Idx) .. "_Blur", {
+                Text = Info.BlurSliderText or "Glass blur",
+                Default = tonumber(Info.Blur) or 14,
+                Min = 0,
+                Max = 40,
+                Rounding = 0,
+                Callback = function(Value)
+                    GlassOptions.Blur = Value
+                    Reapply()
+                end,
+            })
+        end
+
+        if Info.Default then
+            task.defer(function()
+                local Window = Library.Window
+                if Window and Window.SetLiquidGlass then
+                    Window:SetLiquidGlass(true, GlassOptions)
+                end
+            end)
+        end
+
+        return Element
+    end
+
     function Funcs:AddDivider(...)
         if self.Destroyed then return nil end
 
@@ -11290,6 +11391,7 @@ function Library:CreateWindow(WindowInfo)
     local BottomBackgroundCorner
     local FooterLabel
     local TopBar
+    local TabDragState = { Active = false, BlockUntil = 0 }
     local WindowSnapConfig = {
         Enabled = WindowInfo.Snapping,
         Distance = WindowInfo.SnapDistance,
@@ -13782,6 +13884,15 @@ function Library:CreateWindow(WindowInfo)
             return Group
         end
 
+        -- Tab:SetLiquidGlass("Glass1", { Title = "Liquid glass", Slider = true, BlurSlider = true }) creates a small groupbox with the checkbox
+        function Tab:SetLiquidGlass(Idx, Info)
+            local GroupName = typeof(Info) == "table" and Info.GroupboxName or "Liquid glass"
+            local Side = typeof(Info) == "table" and Info.Side or 1
+            local Group = Tab:AddGroupbox({ Side = Side, Name = GroupName, IconName = "sparkles" })
+            Group:SetLiquidGlass(Idx, Info)
+            return Group
+        end
+
         function Tab:Hover(Hovering)
             if Library.ActiveTab == Tab then
                 return
@@ -13958,7 +14069,13 @@ function Library:CreateWindow(WindowInfo)
         TabButton.MouseLeave:Connect(function()
             Tab:Hover(false)
         end)
-        TabButton.MouseButton1Click:Connect(Tab.Show)
+        TabButton.MouseButton1Click:Connect(function()
+            -- A drag that ends on the button must not select the tab
+            if TabDragState.Active or os.clock() < TabDragState.BlockUntil then
+                return
+            end
+            Tab:Show()
+        end)
 
         Library.Tabs[Name] = Tab
 
@@ -14358,7 +14475,13 @@ function Library:CreateWindow(WindowInfo)
         TabButton.MouseLeave:Connect(function()
             Tab:Hover(false)
         end)
-        TabButton.MouseButton1Click:Connect(Tab.Show)
+        TabButton.MouseButton1Click:Connect(function()
+            -- A drag that ends on the button must not select the tab
+            if TabDragState.Active or os.clock() < TabDragState.BlockUntil then
+                return
+            end
+            Tab:Show()
+        end)
 
         Tab.Container = TabContainer
         setmetatable(Tab, BaseGroupbox)
@@ -14971,6 +15094,10 @@ function Library:CreateWindow(WindowInfo)
         return Window:Toggle(Value)
     end
 
+    function Library:SetLiquidGlass(Enabled: boolean, Options: any?)
+        return Window:SetLiquidGlass(Enabled, Options)
+    end
+
     --// Window Background Gradient + Moving Layer \\--
     -- GradientColour = { {255, 0, 0}, {0, 0, 0} }   (2+ colours, evenly spaced)
     -- MovingLayer    = {255, 255, 255}              (light that travels around the window border)
@@ -14981,6 +15108,23 @@ function Library:CreateWindow(WindowInfo)
         local LayerGradient: UIGradient? = nil
         local LayerConnection: RBXScriptConnection? = nil
         local GradientConnection: RBXScriptConnection? = nil
+
+        --// Liquid glass state (the logic lives in the "Liquid Glass" block below) \\--
+        local Glass = {
+            Enabled = false,
+            Tint = Color3.fromRGB(28, 32, 44), -- base colour of the frosted pane
+            Transparency = 0.42, -- window pane transparency (0 = solid, 0.9 = almost invisible)
+            PanelTransparency = 0.55, -- groupboxes / sidebar / controls
+            Blur = 14, -- blur behind the window (0 = off)
+            Animated = true, -- slow light sweep across the glass
+            Shine = 0.86, -- top highlight transparency (lower = brighter)
+            SavedBackground = nil,
+            OwnsBackground = false,
+            Decor = {},
+            BlurEffect = nil,
+            ShimmerConnection = nil,
+            VisibleConnection = nil,
+        }
 
         local GradientOptions = {
             Rotation = tonumber(WindowInfo.GradientRotation) or 45,
@@ -15058,6 +15202,8 @@ function Library:CreateWindow(WindowInfo)
                     Library.Registry[MainFrame].BackgroundColor3 = OriginalBackground
                     MainFrame.BackgroundColor3 = OriginalBackground()
                     OriginalBackground = nil
+                elseif Glass.Enabled and Glass.OwnsBackground then
+                    MainFrame.BackgroundColor3 = Glass.Tint
                 end
                 return
             end
@@ -15178,7 +15324,8 @@ function Library:CreateWindow(WindowInfo)
 
         local function RefreshFullGradient()
             if not FullOptions.Enabled then
-                Library:SetGradientSurfaceTransparency(nil)
+                -- Liquid glass keeps the panels see-through even without the full gradient
+                Library:SetGradientSurfaceTransparency(Glass.Enabled and Glass.PanelTransparency or nil)
                 -- Back to the gradient given to CreateWindow (or none)
                 Window:SetGradient(GetBaseGradient())
                 return
@@ -15211,6 +15358,228 @@ function Library:CreateWindow(WindowInfo)
             RefreshFullGradient()
         end
 
+        --// Liquid Glass \\--
+        -- WindowInfo.LiquidGlass = true
+        -- WindowInfo.LiquidGlass = { Tint = {28, 32, 44}, Transparency = 0.42, PanelTransparency = 0.55, Blur = 14, Animated = true, Shine = 0.86 }
+        -- Window:SetLiquidGlass(Enabled, Options?)   /   Library:SetLiquidGlass(Enabled, Options?)
+        -- Groupbox:SetLiquidGlass("Glass1", { Title = "Liquid glass", Default = false, Slider = true, BlurSlider = true })
+        local function DestroyGlassBlur()
+            if Glass.BlurEffect then
+                pcall(function()
+                    Glass.BlurEffect:Destroy()
+                end)
+                Glass.BlurEffect = nil
+            end
+        end
+
+        -- The blur only exists while the window is open, so the game is never blurred with the menu closed
+        local function RefreshGlassBlur()
+            local ShouldBlur = Glass.Enabled and Glass.Blur > 0 and MainFrame and MainFrame.Parent and MainFrame.Visible
+            if not ShouldBlur then
+                DestroyGlassBlur()
+                return
+            end
+
+            if not (Glass.BlurEffect and Glass.BlurEffect.Parent) then
+                local Success, Effect = pcall(function()
+                    local Blur = Instance.new("BlurEffect")
+                    Blur.Name = "RedMagmaGlassBlur"
+                    Blur.Size = 0
+                    Blur.Parent = Lighting
+                    return Blur
+                end)
+                if not Success then
+                    return
+                end
+                Glass.BlurEffect = Effect
+            end
+
+            TweenService:Create(Glass.BlurEffect, TweenInfo.new(0.25, Enum.EasingStyle.Quad), {
+                Size = Glass.Blur,
+            }):Play()
+        end
+
+        local function ClearGlassDecor()
+            if Glass.ShimmerConnection then
+                Glass.ShimmerConnection:Disconnect()
+                Glass.ShimmerConnection = nil
+            end
+            for _, Object in Glass.Decor do
+                pcall(function()
+                    Object:Destroy()
+                end)
+            end
+            table.clear(Glass.Decor)
+        end
+
+        local function BuildGlassDecor()
+            ClearGlassDecor()
+
+            local Radius = UDim.new(0, WindowInfo.CornerRadius)
+
+            -- Soft light coming from the top of the pane
+            local Sheen = Instance.new("Frame")
+            Sheen.Name = "GlassSheen"
+            Sheen.Active = false
+            Sheen.BackgroundColor3 = Color3.new(1, 1, 1)
+            Sheen.BorderSizePixel = 0
+            Sheen.Size = UDim2.fromScale(1, 1)
+            Sheen.ZIndex = 0
+            Sheen.Parent = MainFrame
+            Instance.new("UICorner", Sheen).CornerRadius = Radius
+
+            local SheenGradient = Instance.new("UIGradient")
+            SheenGradient.Rotation = 90
+            SheenGradient.Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, Glass.Shine),
+                NumberSequenceKeypoint.new(0.18, math.clamp(Glass.Shine + 0.08, 0, 1)),
+                NumberSequenceKeypoint.new(0.55, 1),
+                NumberSequenceKeypoint.new(1, math.clamp(Glass.Shine + 0.1, 0, 1)),
+            })
+            SheenGradient.Parent = Sheen
+
+            -- Diagonal band of light that drifts slowly (the "liquid" part)
+            local Shimmer = Instance.new("Frame")
+            Shimmer.Name = "GlassShimmer"
+            Shimmer.Active = false
+            Shimmer.BackgroundColor3 = Color3.new(1, 1, 1)
+            Shimmer.BorderSizePixel = 0
+            Shimmer.Size = UDim2.fromScale(1, 1)
+            Shimmer.ZIndex = 0
+            Shimmer.Parent = MainFrame
+            Instance.new("UICorner", Shimmer).CornerRadius = Radius
+
+            local ShimmerGradient = Instance.new("UIGradient")
+            ShimmerGradient.Rotation = 28
+            ShimmerGradient.Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 1),
+                NumberSequenceKeypoint.new(0.34, 1),
+                NumberSequenceKeypoint.new(0.5, math.clamp(Glass.Shine + 0.04, 0, 1)),
+                NumberSequenceKeypoint.new(0.66, 1),
+                NumberSequenceKeypoint.new(1, 1),
+            })
+            ShimmerGradient.Parent = Shimmer
+
+            -- Bright glass rim: strong on the top-left and bottom-right corners, faint in between
+            local Rim = Instance.new("UIStroke")
+            Rim.Name = "GlassRim"
+            Rim.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+            Rim.Color = Color3.new(1, 1, 1)
+            Rim.Thickness = 1.5
+            Rim.Transparency = 0
+            Rim.Parent = MainFrame
+
+            local RimGradient = Instance.new("UIGradient")
+            RimGradient.Rotation = 45
+            RimGradient.Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 0.15),
+                NumberSequenceKeypoint.new(0.3, 0.8),
+                NumberSequenceKeypoint.new(0.7, 0.8),
+                NumberSequenceKeypoint.new(1, 0.3),
+            })
+            RimGradient.Parent = Rim
+
+            Glass.Decor = { Sheen, Shimmer, Rim }
+
+            if Glass.Animated then
+                Glass.ShimmerConnection = RunService.RenderStepped:Connect(function()
+                    if ShimmerGradient.Parent and MainFrame.Visible then
+                        -- Eases back and forth across the whole window
+                        ShimmerGradient.Offset = Vector2.new(math.sin(os.clock() * 0.45) * 0.9, 0)
+                    end
+                end)
+                Library:GiveSignal(Glass.ShimmerConnection)
+            end
+        end
+
+        local function ApplyGlassBackground()
+            local Registry = Library.Registry[MainFrame]
+            if Glass.Enabled then
+                -- A gradient (SetGradient) already owns the window colour when the registry entry is gone
+                if Registry and Registry.BackgroundColor3 then
+                    Glass.SavedBackground = Registry.BackgroundColor3
+                    Glass.OwnsBackground = true
+                    Registry.BackgroundColor3 = nil
+                end
+                if Glass.OwnsBackground then
+                    MainFrame.BackgroundColor3 = Glass.Tint
+                end
+                MainFrame.BackgroundTransparency = Glass.Transparency
+            else
+                if Glass.OwnsBackground and Glass.SavedBackground then
+                    Library.Registry[MainFrame] = Library.Registry[MainFrame] or {}
+                    Library.Registry[MainFrame].BackgroundColor3 = Glass.SavedBackground
+                    MainFrame.BackgroundColor3 = Glass.SavedBackground()
+                end
+                Glass.SavedBackground = nil
+                Glass.OwnsBackground = false
+                MainFrame.BackgroundTransparency = 0
+            end
+        end
+
+        function Window:SetLiquidGlass(Enabled: boolean, Options: any?)
+            if typeof(Options) == "table" then
+                local Tint = Options.Tint or Options.Colour or Options.Color
+                if Tint ~= nil then
+                    Glass.Tint = Library:ParseColour(Tint) or Glass.Tint
+                end
+                if tonumber(Options.Transparency) then
+                    Glass.Transparency = math.clamp(tonumber(Options.Transparency), 0, 0.95)
+                end
+                if tonumber(Options.PanelTransparency) then
+                    Glass.PanelTransparency = math.clamp(tonumber(Options.PanelTransparency), 0, 0.95)
+                end
+                if tonumber(Options.Blur) then
+                    Glass.Blur = math.clamp(tonumber(Options.Blur), 0, 56)
+                end
+                if tonumber(Options.Shine) then
+                    Glass.Shine = math.clamp(tonumber(Options.Shine), 0, 1)
+                end
+                if Options.Animated ~= nil then
+                    Glass.Animated = not not Options.Animated
+                end
+            end
+
+            local WasEnabled = Glass.Enabled
+            Glass.Enabled = not not Enabled
+
+            ApplyGlassBackground()
+
+            if Glass.Enabled then
+                BuildGlassDecor()
+                if not FullOptions.Enabled then
+                    Library:SetGradientSurfaceTransparency(Glass.PanelTransparency)
+                end
+
+                if not Glass.VisibleConnection then
+                    Glass.VisibleConnection = MainFrame:GetPropertyChangedSignal("Visible"):Connect(RefreshGlassBlur)
+                    Library:GiveSignal(Glass.VisibleConnection)
+                end
+            else
+                ClearGlassDecor()
+                if WasEnabled and not FullOptions.Enabled then
+                    Library:SetGradientSurfaceTransparency(nil)
+                end
+            end
+
+            RefreshGlassBlur()
+        end
+
+        function Window:GetLiquidGlass()
+            return Glass.Enabled
+        end
+
+        Library:OnUnload(function()
+            Glass.Enabled = false
+            ClearGlassDecor()
+            DestroyGlassBlur()
+        end)
+
+        local StartGlass = WindowInfo.LiquidGlass or WindowInfo.LiquidGlas or WindowInfo.Glass
+        if StartGlass ~= nil and StartGlass ~= false then
+            Window:SetLiquidGlass(true, typeof(StartGlass) == "table" and StartGlass or nil)
+        end
+
         local StartGradient = WindowInfo.GradientColour
             or WindowInfo.GradienColour
             or WindowInfo.GradientColor
@@ -15223,6 +15592,236 @@ function Library:CreateWindow(WindowInfo)
         if StartLayer ~= nil then
             Window:SetMovingLayer(StartLayer)
         end
+    end
+
+    --// Manual Tab Sorting \\--
+    -- Click and drag a tab button in the sidebar to move it. Disable with TabSorting = false in CreateWindow.
+    -- Window:GetTabOrder() -> { "Main", "Visuals", ... }   Window:SetTabOrder({ "Visuals", "Main" })
+    -- WindowInfo.OnTabOrderChanged = function(Names) ... end   (called after every drag, handy for saving the order)
+    do
+        local DragThreshold = 6 -- pixels the cursor must move before a press becomes a drag
+
+        local PressedButton: TextButton? = nil
+        local PressedInput: InputObject? = nil
+        local PressY = 0
+        local LatestY = 0
+        local DragButton: TextButton? = nil
+        local DragStroke: UIStroke? = nil
+        local LastSwapY: number? = nil
+
+        local function GetTabButtons(): { TextButton }
+            local List = {}
+            for _, Child in Tabs:GetChildren() do
+                if Child:IsA("TextButton") and Child.Visible then
+                    table.insert(List, Child)
+                end
+            end
+            table.sort(List, function(A, B)
+                if A.LayoutOrder ~= B.LayoutOrder then
+                    return A.LayoutOrder < B.LayoutOrder
+                end
+                return A.AbsolutePosition.Y < B.AbsolutePosition.Y
+            end)
+            return List
+        end
+
+        -- Tabs created without an explicit order can share a LayoutOrder, which would make swapping impossible
+        local function MakeOrdersUnique(List: { TextButton })
+            local Last = nil
+            for _, Button in List do
+                if Last ~= nil and Button.LayoutOrder <= Last then
+                    Button.LayoutOrder = Last + 1
+                end
+                Last = Button.LayoutOrder
+            end
+        end
+
+        local function GetNameOfButton(Button: GuiObject): string?
+            for Name, Tab in Library.Tabs do
+                if Tab.Button == Button then
+                    return Name
+                end
+            end
+            return nil
+        end
+
+        function Window:GetTabOrder(): { string }
+            local Names = {}
+            for _, Button in GetTabButtons() do
+                local Name = GetNameOfButton(Button)
+                if Name then
+                    table.insert(Names, Name)
+                end
+            end
+            return Names
+        end
+
+        function Window:SetTabOrder(Names: { string })
+            if typeof(Names) ~= "table" then
+                return
+            end
+
+            local Listed = {}
+            for Index, Name in Names do
+                local Tab = Library.Tabs[Name]
+                if Tab and Tab.Button then
+                    Tab.Button.LayoutOrder = Index
+                    Listed[Tab.Button] = true
+                end
+            end
+
+            -- Tabs that are not in the list keep their relative order, after the listed ones
+            local Rest = {}
+            for _, Button in GetTabButtons() do
+                if not Listed[Button] then
+                    table.insert(Rest, Button)
+                end
+            end
+            for Index, Button in Rest do
+                Button.LayoutOrder = #Names + Index
+            end
+        end
+
+        local function StartDrag()
+            if not PressedButton then
+                return
+            end
+
+            DragButton = PressedButton
+            TabDragState.Active = true
+            LastSwapY = nil
+            MakeOrdersUnique(GetTabButtons())
+
+            DragStroke = New("UIStroke", {
+                Color = "AccentColor",
+                Thickness = 1.5,
+                Transparency = 0.15,
+                Parent = DragButton,
+            })
+        end
+
+        local function UpdateDrag(CursorY: number)
+            local Button = DragButton
+            if not (Button and Button.Parent) then
+                return
+            end
+
+            -- Wait until the layout applied the previous swap, otherwise the old positions would swap it straight back
+            if LastSwapY ~= nil and Button.AbsolutePosition.Y == LastSwapY then
+                return
+            end
+
+            local List = GetTabButtons()
+            local Index = table.find(List, Button)
+            if not Index then
+                return
+            end
+
+            local Target = nil
+            local Above = List[Index - 1]
+            local Below = List[Index + 1]
+            if Above and CursorY < Above.AbsolutePosition.Y + Above.AbsoluteSize.Y / 2 then
+                Target = Above
+            elseif Below and CursorY > Below.AbsolutePosition.Y + Below.AbsoluteSize.Y / 2 then
+                Target = Below
+            end
+
+            if Target then
+                LastSwapY = Button.AbsolutePosition.Y
+                Button.LayoutOrder, Target.LayoutOrder = Target.LayoutOrder, Button.LayoutOrder
+            end
+        end
+
+        local function FinishDrag()
+            local WasDragging = TabDragState.Active
+
+            PressedButton = nil
+            PressedInput = nil
+            DragButton = nil
+            LastSwapY = nil
+
+            if DragStroke then
+                DragStroke:Destroy()
+                DragStroke = nil
+            end
+
+            if WasDragging then
+                TabDragState.Active = false
+                TabDragState.BlockUntil = os.clock() + 0.2 -- swallows the click that follows the release
+
+                if typeof(WindowInfo.OnTabOrderChanged) == "function" then
+                    Library:SafeCallback(WindowInfo.OnTabOrderChanged, Window:GetTabOrder())
+                end
+            end
+        end
+
+        local function HookButton(Child: Instance)
+            if not Child:IsA("TextButton") then
+                return
+            end
+
+            Library:GiveSignal(Child.InputBegan:Connect(function(Input)
+                if WindowInfo.TabSorting == false or TabDragState.Active then
+                    return
+                end
+                if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
+                    return
+                end
+
+                PressedButton = Child
+                PressedInput = Input
+                PressY = Input.Position.Y
+                LatestY = PressY
+            end))
+        end
+
+        for _, Child in Tabs:GetChildren() do
+            HookButton(Child)
+        end
+        Library:GiveSignal(Tabs.ChildAdded:Connect(HookButton))
+
+        Library:GiveSignal(UserInputService.InputChanged:Connect(function(Input)
+            if not PressedButton then
+                return
+            end
+            if Input.UserInputType ~= Enum.UserInputType.MouseMovement and Input.UserInputType ~= Enum.UserInputType.Touch then
+                return
+            end
+
+            LatestY = Input.Position.Y
+
+            if not TabDragState.Active then
+                if math.abs(LatestY - PressY) >= DragThreshold then
+                    StartDrag()
+                end
+                return
+            end
+
+            UpdateDrag(LatestY)
+        end))
+
+        Library:GiveSignal(UserInputService.InputEnded:Connect(function(Input)
+            if not PressedButton then
+                return
+            end
+            if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input == PressedInput then
+                FinishDrag()
+            end
+        end))
+
+        -- Keeps following the cursor while it is held still above/below a tab (the swap needs one layout pass per step)
+        Library:GiveSignal(RunService.RenderStepped:Connect(function()
+            if TabDragState.Active and DragButton then
+                UpdateDrag(LatestY)
+            end
+        end))
+
+        -- Closing the window mid-drag must not leave a stuck drag state
+        Library:GiveSignal(MainFrame:GetPropertyChangedSignal("Visible"):Connect(function()
+            if not MainFrame.Visible and PressedButton then
+                FinishDrag()
+            end
+        end))
     end
 
     --// Window Music \\--
