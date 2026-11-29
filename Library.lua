@@ -1497,6 +1497,32 @@ local PartGradientIndexes = {
 }
 local PartGradientProperties = { "BackgroundColor3", "TextColor3", "ImageColor3", "Color" }
 local PartGradientObjects = {} -- [Instance] = UIGradient
+-- Strokes (window outline, groupbox outlines, toggles...) are NOT given a UIGradient: a UIGradient on a UIStroke
+-- squares off the rounded corners. They get their colour animated by code instead (sampled along the gradient).
+local PartStrokeObjects = {} -- [UIStroke] = gradient settings
+
+local function SampleColorSequence(Sequence: ColorSequence, Alpha: number): Color3
+    local Keypoints = Sequence.Keypoints
+    Alpha = math.clamp(Alpha, 0, 1)
+    for Index = 1, #Keypoints - 1 do
+        local From, To = Keypoints[Index], Keypoints[Index + 1]
+        if Alpha <= To.Time then
+            local Span = To.Time - From.Time
+            local Fraction = Span > 0 and (Alpha - From.Time) / Span or 0
+            return From.Value:Lerp(To.Value, Fraction)
+        end
+    end
+    return Keypoints[#Keypoints].Value
+end
+
+local function GetStrokePhase(Data): number
+    if Data.Speed == 0 then
+        return 0
+    end
+    -- Back and forth along the gradient, Speed = degrees per second like the rotating gradients
+    local Cycle = (os.clock() * math.abs(Data.Speed) / 360) % 1
+    return 1 - math.abs(2 * Cycle - 1)
+end
 local PartGradientData = setmetatable({}, { __mode = "k" }) -- [UIGradient] = gradient settings
 local PartGradientRefreshQueued = false
 local PartGradientWatcher: RBXScriptConnection? = nil
@@ -1516,6 +1542,17 @@ local function IsPartPropertyVisible(Object: Instance, Property: string): boolea
 end
 
 local function ClearPartGradient(Object: Instance)
+    if PartStrokeObjects[Object] then
+        PartStrokeObjects[Object] = nil
+        -- Back to the solid theme colour
+        local Properties = Library.Registry[Object]
+        local Index = Properties and Properties.Color
+        if Object.Parent and typeof(Index) == "string" and Library.Scheme[Index] then
+            Object.Color = Library.Scheme[Index]
+        end
+        return
+    end
+
     local Gradient = PartGradientObjects[Object]
     if not Gradient then
         return
@@ -1547,6 +1584,9 @@ function Library:RefreshPartGradients()
         for Object in PartGradientObjects do
             ClearPartGradient(Object)
         end
+        for Object in PartStrokeObjects do
+            ClearPartGradient(Object)
+        end
         return
     end
 
@@ -1573,6 +1613,19 @@ function Library:RefreshPartGradients()
                 Target, TargetProperty = Index, Property
             else
                 Eligible = false -- a visible solid colour shares this object
+            end
+        end
+
+        if Target and Eligible and Object:IsA("UIStroke") then
+            -- Colour changed by the element itself (toggle switch, focus): leave it alone, unless we own it
+            local Current = Object.Color
+            if not PartStrokeObjects[Object] and Current ~= Library.Scheme[Target] then
+                Eligible = false
+            end
+            if Eligible then
+                PartStrokeObjects[Object] = Library.PartGradients[Target]
+                Object.Color = SampleColorSequence(Library.PartGradients[Target].Sequence, GetStrokePhase(Library.PartGradients[Target]))
+                continue
             end
         end
 
@@ -1689,6 +1742,23 @@ function Library:SetPartGradient(Index: string, Colours: any, Rotation: number?,
             for Gradient, Data in PartGradientData do
                 if Data.Speed ~= 0 and Gradient.Parent then
                     Gradient.Rotation = (Data.Rotation + Now * Data.Speed) % 360
+                end
+            end
+
+            -- Strokes: one colour per gradient per frame, shared by every stroke that uses it
+            local PhaseColours = {}
+            for Stroke, Data in PartStrokeObjects do
+                if not Stroke.Parent then
+                    PartStrokeObjects[Stroke] = nil
+                    continue
+                end
+                local Colour = PhaseColours[Data]
+                if not Colour then
+                    Colour = SampleColorSequence(Data.Sequence, GetStrokePhase(Data))
+                    PhaseColours[Data] = Colour
+                end
+                if Stroke.Color ~= Colour then
+                    Stroke.Color = Colour
                 end
             end
 
