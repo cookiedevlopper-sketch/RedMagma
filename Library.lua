@@ -15677,18 +15677,32 @@ function Library:CreateWindow(WindowInfo)
 
     --// Manual Tab Sorting \\--
     -- Click and drag a tab button in the sidebar to move it. Disable with TabSorting = false in CreateWindow.
+    -- While dragging, a ghost copy of the tab follows the cursor smoothly, the other tabs slide out of the way,
+    -- and the ghost eases into its new slot on release.
     -- Window:GetTabOrder() -> { "Main", "Visuals", ... }   Window:SetTabOrder({ "Visuals", "Main" })
     -- WindowInfo.OnTabOrderChanged = function(Names) ... end   (called after every drag, handy for saving the order)
     do
         local DragThreshold = 6 -- pixels the cursor must move before a press becomes a drag
+        local SlideInfo = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        local SettleInfo = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        local GhostSpeed = 28 -- how fast the ghost catches up with the cursor (higher = tighter)
 
         local PressedButton: TextButton? = nil
         local PressedInput: InputObject? = nil
         local PressY = 0
         local LatestY = 0
         local DragButton: TextButton? = nil
-        local DragStroke: UIStroke? = nil
         local LastSwapY: number? = nil
+
+        local Ghost: TextButton? = nil
+        local GhostY = 0 -- current ghost top edge (screen pixels)
+        local GrabOffsetY = 0
+        local Settling = false
+        local HiddenItems: { [GuiObject]: boolean } = {}
+        local SavedBackground = 0
+
+        -- Per tab button slide animation state
+        local SlideData = setmetatable({}, { __mode = "k" })
 
         local function GetTabButtons(): { TextButton }
             local List = {}
@@ -15763,8 +15777,179 @@ function Library:CreateWindow(WindowInfo)
             end
         end
 
+        --// Slide animation for the tabs that get pushed out of the way \\--
+        local function EndSlide(Button: TextButton)
+            local Data = SlideData[Button]
+            if not Data then
+                return
+            end
+
+            for Item, Original in Data.Items do
+                if Item.Parent then
+                    Item.Position = Original
+                end
+            end
+            if Data.Background then
+                Data.Background:Destroy()
+            end
+            if Button.Parent and Data.SavedTransparency ~= nil then
+                Button.BackgroundTransparency = Data.SavedTransparency
+            end
+            SlideData[Button] = nil
+        end
+
+        -- StartOffset: where the tab visually starts (unscaled pixels from its new slot), then it eases to 0
+        local function SlideButton(Button: TextButton, StartOffset: number)
+            local Data = SlideData[Button]
+            local CurrentOffset = 0
+
+            if not Data then
+                Data = { Items = {}, Background = nil, SavedTransparency = nil, Token = 0 }
+                for _, Child in Button:GetChildren() do
+                    if Child:IsA("GuiObject") then
+                        Data.Items[Child] = Child.Position
+                    end
+                end
+
+                -- The tab background (selected tab) is part of the button itself, so a copy slides in its place
+                if Button.BackgroundTransparency < 0.99 then
+                    local Corner = Button:FindFirstChildOfClass("UICorner")
+                    local Background = Instance.new("Frame")
+                    Background.Name = "SlideBackground"
+                    Background.Active = false
+                    Background.BackgroundColor3 = Button.BackgroundColor3
+                    Background.BackgroundTransparency = Button.BackgroundTransparency
+                    Background.BorderSizePixel = 0
+                    Background.Size = UDim2.fromScale(1, 1)
+                    Background.ZIndex = 0
+                    Background.Parent = Button
+                    if Corner then
+                        local BackgroundCorner = Instance.new("UICorner")
+                        BackgroundCorner.CornerRadius = Corner.CornerRadius
+                        BackgroundCorner.Parent = Background
+                    end
+
+                    Data.Background = Background
+                    Data.SavedTransparency = Button.BackgroundTransparency
+                    Button.BackgroundTransparency = 1
+                end
+
+                SlideData[Button] = Data
+            else
+                -- A slide is already running: continue from where the tab visually is
+                local Reference = Data.Background or next(Data.Items)
+                if Data.Background then
+                    CurrentOffset = Data.Background.Position.Y.Offset
+                elseif Reference then
+                    CurrentOffset = Reference.Position.Y.Offset - Data.Items[Reference].Y.Offset
+                end
+            end
+
+            Data.Token += 1
+            local Token = Data.Token
+            local Start = CurrentOffset + StartOffset
+            local LastTween = nil
+
+            for Item, Original in Data.Items do
+                Item.Position = UDim2.new(Original.X.Scale, Original.X.Offset, Original.Y.Scale, Original.Y.Offset + Start)
+                LastTween = TweenService:Create(Item, SlideInfo, { Position = Original })
+                LastTween:Play()
+            end
+            if Data.Background then
+                Data.Background.Position = UDim2.fromOffset(0, Start)
+                LastTween = TweenService:Create(Data.Background, SlideInfo, { Position = UDim2.fromOffset(0, 0) })
+                LastTween:Play()
+            end
+
+            if LastTween then
+                LastTween.Completed:Once(function()
+                    if SlideData[Button] == Data and Data.Token == Token then
+                        EndSlide(Button)
+                    end
+                end)
+            else
+                EndSlide(Button)
+            end
+        end
+
+        --// Ghost (the visual copy that follows the cursor) \\--
+        local function GetGhostPosition(ScreenX: number, ScreenY: number): UDim2
+            local Scale = Library.DPIScale
+            return UDim2.fromOffset(
+                (ScreenX - MainFrame.AbsolutePosition.X) / Scale,
+                (ScreenY - MainFrame.AbsolutePosition.Y) / Scale
+            )
+        end
+
+        local function SetPlaceholder(Button: TextButton, Hidden: boolean)
+            if Hidden then
+                SavedBackground = Button.BackgroundTransparency
+                Button.BackgroundTransparency = 1
+                for _, Child in Button:GetChildren() do
+                    if Child:IsA("GuiObject") and Child.Visible then
+                        HiddenItems[Child] = true
+                        Child.Visible = false
+                    end
+                end
+            else
+                for Child in HiddenItems do
+                    if Child.Parent then
+                        Child.Visible = true
+                    end
+                end
+                table.clear(HiddenItems)
+                if Button.Parent then
+                    Button.BackgroundTransparency = SavedBackground
+                end
+            end
+        end
+
+        local function CreateGhost(Button: TextButton)
+            local Copy = Button:Clone()
+            Copy.Name = "TabDragGhost"
+            Copy.Active = false
+            Copy.AutoButtonColor = false
+            Copy.LayoutOrder = 0
+            Copy.Size = UDim2.fromOffset(Button.AbsoluteSize.X / Library.DPIScale, Button.AbsoluteSize.Y / Library.DPIScale)
+            Copy.BackgroundColor3 = Library.Scheme.MainColor
+            Copy.BackgroundTransparency = 0.1
+            Copy.ZIndex = 100
+            Copy.Position = GetGhostPosition(Button.AbsolutePosition.X, Button.AbsolutePosition.Y)
+
+            for _, Descendant in Copy:GetDescendants() do
+                if Descendant:IsA("TextLabel") then
+                    Descendant.TextTransparency = 0
+                elseif Descendant:IsA("ImageLabel") then
+                    Descendant.ImageTransparency = 0
+                elseif Descendant:IsA("Frame") then
+                    -- Clones of the slide helpers / indicator should not stick around
+                    if Descendant.Name == "SlideBackground" then
+                        Descendant:Destroy()
+                    end
+                end
+            end
+
+            local Stroke = Instance.new("UIStroke")
+            Stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+            Stroke.Color = Library.Scheme.AccentColor
+            Stroke.Thickness = 1.5
+            Stroke.Transparency = 0.15
+            Stroke.Parent = Copy
+
+            Copy.Parent = MainFrame
+            Ghost = Copy
+            GhostY = Button.AbsolutePosition.Y
+        end
+
+        local function DestroyGhost()
+            if Ghost then
+                Ghost:Destroy()
+                Ghost = nil
+            end
+        end
+
         local function StartDrag()
-            if not PressedButton then
+            if not PressedButton or Settling then
                 return
             end
 
@@ -15773,12 +15958,11 @@ function Library:CreateWindow(WindowInfo)
             LastSwapY = nil
             MakeOrdersUnique(GetTabButtons())
 
-            DragStroke = New("UIStroke", {
-                Color = "AccentColor",
-                Thickness = 1.5,
-                Transparency = 0.15,
-                Parent = DragButton,
-            })
+            -- Cancel any slide that is still running on this tab, then swap it for the ghost
+            EndSlide(DragButton)
+            GrabOffsetY = PressY - DragButton.AbsolutePosition.Y
+            CreateGhost(DragButton)
+            SetPlaceholder(DragButton, true)
         end
 
         local function UpdateDrag(CursorY: number)
@@ -15808,31 +15992,55 @@ function Library:CreateWindow(WindowInfo)
             end
 
             if Target then
-                LastSwapY = Button.AbsolutePosition.Y
+                local TargetY = Target.AbsolutePosition.Y
+                local ButtonY = Button.AbsolutePosition.Y
+                LastSwapY = ButtonY
+
                 Button.LayoutOrder, Target.LayoutOrder = Target.LayoutOrder, Button.LayoutOrder
+
+                -- The neighbour takes the dragged tab's slot: start it where it was and slide it over
+                SlideButton(Target, (TargetY - ButtonY) / Library.DPIScale)
             end
         end
 
-        local function FinishDrag()
+        local function FinishDrag(Instant: boolean?)
             local WasDragging = TabDragState.Active
+            local Button = DragButton
 
             PressedButton = nil
             PressedInput = nil
             DragButton = nil
             LastSwapY = nil
 
-            if DragStroke then
-                DragStroke:Destroy()
-                DragStroke = nil
+            if not WasDragging then
+                return
             end
 
-            if WasDragging then
-                TabDragState.Active = false
-                TabDragState.BlockUntil = os.clock() + 0.2 -- swallows the click that follows the release
+            TabDragState.Active = false
+            TabDragState.BlockUntil = os.clock() + 0.3 -- swallows the click that follows the release
 
-                if typeof(WindowInfo.OnTabOrderChanged) == "function" then
-                    Library:SafeCallback(WindowInfo.OnTabOrderChanged, Window:GetTabOrder())
+            local function Restore()
+                DestroyGhost()
+                if Button then
+                    SetPlaceholder(Button, false)
                 end
+                Settling = false
+            end
+
+            if Ghost and Button and Button.Parent and not Instant then
+                -- Ease the ghost into the slot it was dropped on, then reveal the real tab
+                Settling = true
+                local Target = TweenService:Create(Ghost, SettleInfo, {
+                    Position = GetGhostPosition(Button.AbsolutePosition.X, Button.AbsolutePosition.Y),
+                })
+                Target.Completed:Once(Restore)
+                Target:Play()
+            else
+                Restore()
+            end
+
+            if typeof(WindowInfo.OnTabOrderChanged) == "function" then
+                Library:SafeCallback(WindowInfo.OnTabOrderChanged, Window:GetTabOrder())
             end
         end
 
@@ -15842,7 +16050,7 @@ function Library:CreateWindow(WindowInfo)
             end
 
             Library:GiveSignal(Child.InputBegan:Connect(function(Input)
-                if WindowInfo.TabSorting == false or TabDragState.Active then
+                if WindowInfo.TabSorting == false or TabDragState.Active or Settling then
                     return
                 end
                 if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
@@ -15890,19 +16098,35 @@ function Library:CreateWindow(WindowInfo)
             end
         end))
 
-        -- Keeps following the cursor while it is held still above/below a tab (the swap needs one layout pass per step)
-        Library:GiveSignal(RunService.RenderStepped:Connect(function()
-            if TabDragState.Active and DragButton then
-                UpdateDrag(LatestY)
+        -- Every frame: the ghost eases towards the cursor, and the swap check keeps running while the cursor rests
+        Library:GiveSignal(RunService.RenderStepped:Connect(function(DeltaTime)
+            if not (TabDragState.Active and DragButton) then
+                return
+            end
+
+            UpdateDrag(LatestY)
+
+            if Ghost then
+                -- Stay inside the sidebar vertically
+                local MinY = Tabs.AbsolutePosition.Y
+                local MaxY = Tabs.AbsolutePosition.Y + Tabs.AbsoluteSize.Y - Ghost.AbsoluteSize.Y
+                local WantedY = math.clamp(LatestY - GrabOffsetY, MinY, math.max(MinY, MaxY))
+
+                GhostY += (WantedY - GhostY) * (1 - math.exp(-GhostSpeed * DeltaTime))
+                Ghost.Position = GetGhostPosition(DragButton.AbsolutePosition.X, GhostY)
             end
         end))
 
         -- Closing the window mid-drag must not leave a stuck drag state
         Library:GiveSignal(MainFrame:GetPropertyChangedSignal("Visible"):Connect(function()
             if not MainFrame.Visible and PressedButton then
-                FinishDrag()
+                FinishDrag(true)
             end
         end))
+
+        Library:OnUnload(function()
+            DestroyGhost()
+        end)
     end
 
     --// Window Music \\--
