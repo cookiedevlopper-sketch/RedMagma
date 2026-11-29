@@ -1472,6 +1472,438 @@ function Library:UpdateColorsUsingRegistry()
             end
         end
     end
+
+    -- Parts that use a theme gradient were just reset to the solid colour, put the gradients back
+    if Library.RefreshPartGradients and next(Library.PartGradients) ~= nil then
+        Library:RefreshPartGradients()
+    end
+end
+
+--// Theme part gradients \\--
+-- Library:SetPartGradient("MainColor", { Color3.fromRGB(255, 0, 80), Color3.fromRGB(80, 0, 255) }, 45, 30)
+-- Index: BackgroundColor, MainColor, AccentColor, OutlineColor or FontColor. Colours = nil / {} removes the gradient.
+-- Rotation in degrees, Speed in degrees per second (0 = static).
+-- Only parts that show a single theme colour get the gradient. Parts whose colour is animated by the element itself
+-- (checkbox fills, hover states) or that mix two theme colours keep their solid colour.
+Library.PartGradients = {}
+Library.ThemeOptionIndexes = {} -- option indexes that belong to the theme, SaveManager leaves them out of configs
+
+local PartGradientIndexes = {
+    BackgroundColor = true,
+    MainColor = true,
+    AccentColor = true,
+    OutlineColor = true,
+    FontColor = true,
+}
+local PartGradientProperties = { "BackgroundColor3", "TextColor3", "ImageColor3", "Color" }
+local PartGradientObjects = {} -- [Instance] = UIGradient
+local PartGradientData = setmetatable({}, { __mode = "k" }) -- [UIGradient] = gradient settings
+local PartGradientRefreshQueued = false
+local PartGradientWatcher: RBXScriptConnection? = nil
+local PartGradientLoop: RBXScriptConnection? = nil
+
+local function IsPartPropertyVisible(Object: Instance, Property: string): boolean
+    if Property == "BackgroundColor3" then
+        return Object:IsA("GuiObject") and Object.BackgroundTransparency < 1
+    elseif Property == "TextColor3" then
+        return (Object:IsA("TextLabel") or Object:IsA("TextButton") or Object:IsA("TextBox")) and Object.Text ~= ""
+    elseif Property == "ImageColor3" then
+        return (Object:IsA("ImageLabel") or Object:IsA("ImageButton")) and Object.Image ~= ""
+    elseif Property == "Color" then
+        return Object:IsA("UIStroke")
+    end
+    return false
+end
+
+local function ClearPartGradient(Object: Instance)
+    local Gradient = PartGradientObjects[Object]
+    if not Gradient then
+        return
+    end
+
+    PartGradientObjects[Object] = nil
+    PartGradientData[Gradient] = nil
+    Gradient:Destroy()
+
+    -- Back to the solid theme colour
+    local Properties = Library.Registry[Object]
+    if Properties and Object.Parent then
+        for Property, Index in Properties do
+            if typeof(Index) == "string" and PartGradientIndexes[Index] and table.find(PartGradientProperties, Property) then
+                if Object[Property] == Color3.new(1, 1, 1) and Library.Scheme[Index] then
+                    pcall(function()
+                        Object[Property] = Library.Scheme[Index]
+                    end)
+                end
+            end
+        end
+    end
+end
+
+function Library:RefreshPartGradients()
+    local White = Color3.new(1, 1, 1)
+
+    if next(Library.PartGradients) == nil then
+        for Object in PartGradientObjects do
+            ClearPartGradient(Object)
+        end
+        return
+    end
+
+    for Object, Properties in Library.Registry do
+        if typeof(Object) ~= "Instance" or not Object.Parent then
+            continue
+        end
+        if not (Object:IsA("GuiObject") or Object:IsA("UIStroke")) then
+            continue
+        end
+
+        local Target, TargetProperty = nil, nil
+        local Eligible = true
+
+        for Property, Index in Properties do
+            if not table.find(PartGradientProperties, Property) or not IsPartPropertyVisible(Object, Property) then
+                continue
+            end
+
+            if typeof(Index) == "string" and Library.PartGradients[Index] then
+                if Target and Target ~= Index then
+                    Eligible = false -- two different gradients on one object, keep it solid
+                end
+                Target, TargetProperty = Index, Property
+            else
+                Eligible = false -- a visible solid colour shares this object
+            end
+        end
+
+        if Target and Eligible then
+            -- Another gradient (window gradient, moving layer) already owns this object
+            local Existing = Object:FindFirstChildOfClass("UIGradient")
+            if Existing and Existing ~= PartGradientObjects[Object] then
+                Eligible = false
+            end
+
+            -- Colour changed by the element itself (toggle fill, hover): leave it alone
+            local Current = Object[TargetProperty]
+            if Current ~= White and Current ~= Library.Scheme[Target] then
+                Eligible = false
+            end
+        end
+
+        if Target and Eligible then
+            local Data = Library.PartGradients[Target]
+            local Gradient = PartGradientObjects[Object]
+            if not Gradient then
+                Gradient = Instance.new("UIGradient")
+                Gradient.Name = "ThemeGradient"
+                Gradient.Parent = Object
+                PartGradientObjects[Object] = Gradient
+            end
+
+            PartGradientData[Gradient] = Data
+            Gradient.Color = Data.Sequence
+            if Data.Speed == 0 then
+                Gradient.Rotation = Data.Rotation
+            end
+            if Object[TargetProperty] ~= White then
+                Object[TargetProperty] = White -- the gradient multiplies the colour, so it needs a white base
+            end
+        else
+            ClearPartGradient(Object)
+        end
+    end
+end
+
+local function QueuePartGradientRefresh()
+    if PartGradientRefreshQueued then
+        return
+    end
+
+    PartGradientRefreshQueued = true
+    task.delay(0.15, function()
+        PartGradientRefreshQueued = false
+        if next(Library.PartGradients) ~= nil then
+            Library:RefreshPartGradients()
+        end
+    end)
+end
+
+local function BuildPartColours(Colours: any): { Color3 }
+    local List = {}
+    if typeof(Colours) == "table" then
+        for _, Entry in Colours do
+            local Parsed = Library:ParseColour(Entry)
+            if Parsed then
+                table.insert(List, Parsed)
+            end
+        end
+    elseif Colours ~= nil then
+        local Parsed = Library:ParseColour(Colours)
+        if Parsed then
+            table.insert(List, Parsed)
+        end
+    end
+    return List
+end
+
+function Library:SetPartGradient(Index: string, Colours: any, Rotation: number?, Speed: number?)
+    assert(PartGradientIndexes[Index], "Index must be BackgroundColor, MainColor, AccentColor, OutlineColor or FontColor")
+
+    local List = BuildPartColours(Colours)
+    if #List == 0 then
+        Library.PartGradients[Index] = nil
+        Library:RefreshPartGradients()
+        return
+    end
+
+    if #List == 1 then
+        List[2] = List[1]
+    end
+
+    local Keypoints = {}
+    for Position, Color in List do
+        table.insert(Keypoints, ColorSequenceKeypoint.new((Position - 1) / (#List - 1), Color))
+    end
+
+    Library.PartGradients[Index] = {
+        Colours = List,
+        Sequence = ColorSequence.new(Keypoints),
+        Rotation = tonumber(Rotation) or 45,
+        Speed = tonumber(Speed) or 0,
+    }
+
+    -- New elements created later get the gradient too
+    if not PartGradientWatcher and Library.ScreenGui then
+        PartGradientWatcher = Library.ScreenGui.DescendantAdded:Connect(QueuePartGradientRefresh)
+        Library:GiveSignal(PartGradientWatcher)
+    end
+
+    if not PartGradientLoop then
+        local Elapsed = 0
+        PartGradientLoop = RunService.RenderStepped:Connect(function(DeltaTime)
+            if next(Library.PartGradients) == nil or not Library.Toggled then
+                return
+            end
+
+            local Now = os.clock()
+            for Gradient, Data in PartGradientData do
+                if Data.Speed ~= 0 and Gradient.Parent then
+                    Gradient.Rotation = (Data.Rotation + Now * Data.Speed) % 360
+                end
+            end
+
+            -- Elements recolour themselves now and then, re-check a few times per second
+            Elapsed += DeltaTime
+            if Elapsed >= 0.75 then
+                Elapsed = 0
+                Library:RefreshPartGradients()
+            end
+        end)
+        Library:GiveSignal(PartGradientLoop)
+    end
+
+    Library:RefreshPartGradients()
+end
+
+function Library:GetPartGradient(Index: string)
+    return Library.PartGradients[Index]
+end
+
+--// Theme effects store \\--
+-- Everything the effects menu controls lives in Library.ThemeFX, as plain data (hex colours) so a theme file can hold it.
+-- ThemeManager saves / loads it with the theme, SaveManager leaves it out of configs.
+Library.ThemeFXEffectNames = { "Liquid Glass", "Animated Outline", "Gradient", "Glow", "Animated Background" }
+Library.ThemeFXPartNames = { "Background", "Main", "Accent", "Outline", "Font" }
+Library.ThemeFXPartIndexes = {
+    Background = "BackgroundColor",
+    Main = "MainColor",
+    Accent = "AccentColor",
+    Outline = "OutlineColor",
+    Font = "FontColor",
+}
+Library.ThemeFXBackgroundModes = { "Flow", "Aurora", "Particles", "Pulse" }
+Library.ThemeFXLoading = false
+Library.ThemeFXSync = {} -- callbacks that push the stored values back into the menu controls
+
+local function CopyThemeFX(Value: any): any
+    if typeof(Value) ~= "table" then
+        return Value
+    end
+
+    local Copy = {}
+    for Key, Entry in Value do
+        Copy[Key] = CopyThemeFX(Entry)
+    end
+    return Copy
+end
+
+local function GetThemeFXDefaults()
+    return {
+        Effects = {},
+        LiquidGlass = { Transparency = 0.42, Blur = 14 },
+        Gradient = { Colour1 = "ff0050", Colour2 = "5000ff", Rotation = 45, Speed = 0, Strength = 0.6 },
+        Outline = { Colour1 = "ff0050", Colour2 = "5000ff", Speed = 90 },
+        Glow = { Colour = "7d55ff", Intensity = 0.55, Pulse = true },
+        Background = { Mode = "Flow", Colour1 = "1b1b3a", Colour2 = "5a1d6e", Speed = 20 },
+        Video = { Source = "", Loop = true, Volume = 0 },
+        Parts = {},
+    }
+end
+
+Library.ThemeFX = GetThemeFXDefaults()
+
+function Library:GetThemeFX()
+    return CopyThemeFX(Library.ThemeFX)
+end
+
+local function HexToColour(Hex: any, Default: Color3): Color3
+    if typeof(Hex) ~= "string" then
+        return Default
+    end
+
+    local Success, Color = pcall(Color3.fromHex, Hex)
+    return Success and Color or Default
+end
+Library.HexToColour = HexToColour
+
+-- Applies the stored effects. Only = "LiquidGlass" | "Gradient" | "Outline" | "Parts" | "Glow" | "Background" | "Video" | nil (everything)
+-- An effect that was never switched on is left alone, so options given to CreateWindow keep working.
+Library.ThemeFXManaged = {}
+function Library:ApplyThemeFX(Only: string?)
+    local FX = Library.ThemeFX
+    local Window = Library.Window
+    local Managed = Library.ThemeFXManaged
+
+    local function Has(Name: string): boolean
+        return FX.Effects[Name] == true
+    end
+    local function Run(Name: string, On: boolean, Callback: () -> ())
+        if Only ~= nil and Only ~= Name then
+            return
+        end
+        if On or Managed[Name] then
+            Callback()
+            Managed[Name] = On or nil
+        end
+    end
+
+    Run("LiquidGlass", Has("Liquid Glass"), function()
+        if Window and Window.SetLiquidGlass then
+            Window:SetLiquidGlass(Has("Liquid Glass"), {
+                Transparency = FX.LiquidGlass.Transparency,
+                PanelTransparency = math.clamp(FX.LiquidGlass.Transparency + 0.13, 0, 0.95),
+                Blur = FX.LiquidGlass.Blur,
+            })
+        end
+    end)
+
+    Run("Gradient", Has("Gradient"), function()
+        if Window and Window.SetFullGradient then
+            Window:SetFullGradient(
+                Has("Gradient"),
+                {
+                    HexToColour(FX.Gradient.Colour1, Color3.fromRGB(255, 0, 80)),
+                    HexToColour(FX.Gradient.Colour2, Color3.fromRGB(80, 0, 255)),
+                },
+                FX.Gradient.Rotation,
+                FX.Gradient.Strength,
+                FX.Gradient.Speed
+            )
+        end
+    end)
+
+    -- Outline animation and the per-part gradients share the same engine
+    local PartsOn = Has("Animated Outline") or next(FX.Parts) ~= nil
+    local function ApplyParts()
+        for _, PartName in Library.ThemeFXPartNames do
+            local Index = Library.ThemeFXPartIndexes[PartName]
+            local Part = FX.Parts[Index]
+
+            if Index == "OutlineColor" and Has("Animated Outline") then
+                -- The animated outline wins over a plain outline gradient
+                Library:SetPartGradient(
+                    Index,
+                    {
+                        HexToColour(FX.Outline.Colour1, Color3.fromRGB(255, 0, 80)),
+                        HexToColour(FX.Outline.Colour2, Color3.fromRGB(80, 0, 255)),
+                    },
+                    45,
+                    FX.Outline.Speed
+                )
+            elseif typeof(Part) == "table" then
+                Library:SetPartGradient(
+                    Index,
+                    { HexToColour(Part.Colour1, Color3.new(1, 1, 1)), HexToColour(Part.Colour2, Color3.new(0, 0, 0)) },
+                    tonumber(Part.Rotation) or 45,
+                    tonumber(Part.Speed) or 0
+                )
+            else
+                Library:SetPartGradient(Index, nil)
+            end
+        end
+    end
+    if Only == nil or Only == "Outline" or Only == "Parts" then
+        if PartsOn or Managed.Parts then
+            ApplyParts()
+            Managed.Parts = PartsOn or nil
+        end
+    end
+
+    Run("Glow", Has("Glow"), function()
+        if Window and Window.SetGlow then
+            Window:SetGlow(Has("Glow"), HexToColour(FX.Glow.Colour, Color3.fromRGB(125, 85, 255)), FX.Glow.Intensity, FX.Glow.Pulse)
+        end
+    end)
+
+    Run("Background", Has("Animated Background"), function()
+        if Window and Window.SetAnimatedBackground then
+            Window:SetAnimatedBackground(
+                Has("Animated Background") and FX.Background.Mode or nil,
+                HexToColour(FX.Background.Colour1, Color3.fromRGB(27, 27, 58)),
+                HexToColour(FX.Background.Colour2, Color3.fromRGB(90, 29, 110)),
+                FX.Background.Speed
+            )
+        end
+    end)
+
+    Run("Video", FX.Video.Source ~= "", function()
+        if Window and Window.SetBackgroundVideo then
+            Window:SetBackgroundVideo(FX.Video.Source, { Loop = FX.Video.Loop, Volume = FX.Video.Volume })
+        end
+    end)
+end
+
+-- Replaces the stored effects (e.g. when a theme is loaded), applies them and refreshes the menu controls
+function Library:SetThemeFX(Data: any)
+    local Defaults = GetThemeFXDefaults()
+    local FX = Defaults
+
+    if typeof(Data) == "table" then
+        for Key, Default in Defaults do
+            if typeof(Data[Key]) == typeof(Default) then
+                if typeof(Default) == "table" then
+                    -- Keep the defaults for the keys the data does not have
+                    local Merged = CopyThemeFX(Default)
+                    for SubKey, SubValue in Data[Key] do
+                        Merged[SubKey] = CopyThemeFX(SubValue)
+                    end
+                    FX[Key] = Merged
+                else
+                    FX[Key] = Data[Key]
+                end
+            end
+        end
+    end
+
+    Library.ThemeFX = FX
+
+    Library.ThemeFXLoading = true
+    for _, Sync in Library.ThemeFXSync do
+        pcall(Sync)
+    end
+    Library.ThemeFXLoading = false
+
+    Library:ApplyThemeFX()
 end
 
 function Library:SetDPIScale(DPIScale: number)
@@ -2453,7 +2885,11 @@ function Library:MakeDraggable(
     end
 
     InputBegan = DragFrame.InputBegan:Connect(function(Input: InputObject)
-        if not IsClickInput(Input) or IsMainWindow and Library.CantDragForced then
+        if
+            not IsClickInput(Input)
+            or IsMainWindow and Library.CantDragForced
+            or DragFrame:GetAttribute("DragDisabled") == true
+        then
             return
         end
 
@@ -6768,6 +7204,512 @@ do
 
         table.insert(Groupbox.Elements, Divider)
         return Divider
+    end
+
+    --// Theme effects menu \\--
+    -- Groupbox:AddThemeEffects("FX", {})   multi select dropdown (Liquid Glass, Animated Outline, Gradient, Glow, Animated Background);
+    --                                       the colour pickers / sliders of an effect only show while it is selected
+    -- Groupbox:AddThemeGradients("Parts")  gradient colours for the background / main / accent / outline / font parts
+    -- Groupbox:AddThemeMedia("Media")      video background from a link or a file
+    -- Groupbox:AddDetachMenu("Detach")     detach the icon & title, the search bar and the tabs into floating panels
+    -- Tab:AddThemeFXMenu()                 builds all four in their own groupboxes
+    -- Every control belongs to the theme: ThemeManager saves them with the theme, SaveManager leaves them out of configs.
+    local function ThemeFXArgs(Idx: any, Info: any, DefaultIdx: string): (string, any)
+        if typeof(Idx) == "table" and Info == nil then
+            Info, Idx = Idx, nil
+        end
+        return tostring(Idx or DefaultIdx), typeof(Info) == "table" and Info or {}
+    end
+
+    -- Small helpers shared by the theme menus. Controls are tracked so a loaded theme can push its values back into them.
+    local function CreateThemeFXBuilder(Groupbox: any, Prefix: string)
+        local Builder = { Groups = {}, Syncs = {} }
+
+        function Builder.Track(Name: string): string
+            local Index = Prefix .. "_" .. Name
+            Library.ThemeOptionIndexes[Index] = true
+            return Index
+        end
+
+        function Builder.Group(Name: string, Item: any): any
+            Builder.Groups[Name] = Builder.Groups[Name] or {}
+            table.insert(Builder.Groups[Name], Item)
+            return Item
+        end
+
+        function Builder.Picker(GroupName: string?, Name: string, Text: string, Get: () -> string, Set: (string) -> (), ApplyKey: string, Fallback: Color3)
+            local Label = Groupbox:AddLabel(Text)
+            local Picker = Label:AddColorPicker(Builder.Track(Name), {
+                Default = Library.HexToColour(Get(), Fallback),
+                Title = Text,
+                Callback = function(Value)
+                    if Library.ThemeFXLoading then
+                        return
+                    end
+                    Set(Value:ToHex())
+                    Library:ApplyThemeFX(ApplyKey)
+                end,
+            })
+            if GroupName then
+                Builder.Group(GroupName, Label)
+            end
+            table.insert(Builder.Syncs, function()
+                Picker:SetValueRGB(Library.HexToColour(Get(), Fallback))
+            end)
+            return Label, Picker
+        end
+
+        function Builder.Slider(GroupName: string?, Name: string, Text: string, Min: number, Max: number, Suffix: string, Get: () -> number, Set: (number) -> (), ApplyKey: string, Scale: number?)
+            local Factor = Scale or 1 -- Scale = 100 shows a 0-1 value as a percentage
+            local Slider = Groupbox:AddSlider(Builder.Track(Name), {
+                Text = Text,
+                Default = math.floor(Get() * Factor + 0.5),
+                Min = Min,
+                Max = Max,
+                Rounding = 0,
+                Suffix = Suffix,
+                Callback = function(Value)
+                    if Library.ThemeFXLoading then
+                        return
+                    end
+                    Set(Value / Factor)
+                    Library:ApplyThemeFX(ApplyKey)
+                end,
+            })
+            if GroupName then
+                Builder.Group(GroupName, Slider)
+            end
+            table.insert(Builder.Syncs, function()
+                Slider:SetValue(math.floor(Get() * Factor + 0.5))
+            end)
+            return Slider
+        end
+
+        function Builder.RefreshGroups(IsOn: (string) -> boolean)
+            for Name, Items in Builder.Groups do
+                local Visible = IsOn(Name)
+                for _, Item in Items do
+                    Item:SetVisible(Visible)
+                end
+            end
+        end
+
+        return Builder
+    end
+
+    function Funcs:AddThemeEffects(Idx, Info)
+        if self.Destroyed then return nil end
+
+        local Prefix
+        Prefix, Info = ThemeFXArgs(Idx, Info, "ThemeFX")
+
+        local Previous = Library.ThemeFXLoading
+        Library.ThemeFXLoading = true -- building the controls must not apply anything
+
+        local Builder = CreateThemeFXBuilder(self, Prefix)
+        local function FX()
+            return Library.ThemeFX
+        end
+
+        local Dropdown = self:AddDropdown(Builder.Track("Effects"), {
+            Text = Info.Title or "Effects",
+            Values = Library.ThemeFXEffectNames,
+            Multi = true,
+            Callback = function(Value)
+                if Library.ThemeFXLoading then
+                    return
+                end
+
+                local Selected = {}
+                for Name, Active in Value do
+                    if Active == true then
+                        Selected[Name] = true
+                    end
+                end
+                FX().Effects = Selected
+
+                Builder.RefreshGroups(function(Name)
+                    return Selected[Name] == true
+                end)
+                Library:ApplyThemeFX()
+            end,
+        })
+
+        -- Always visible: the plain outline colour (the theme's own outline colour, so it matches ThemeManager)
+        local _, OutlinePicker = Builder.Picker(nil, "OutlineColor", "Outline color", function()
+            return Library.Scheme.OutlineColor:ToHex()
+        end, function(Hex)
+            local Colour = Library.HexToColour(Hex, Library.Scheme.OutlineColor)
+            local Themed = Library.Options.OutlineColor
+            if Themed and Themed.SetValueRGB then
+                Themed:SetValueRGB(Colour) -- goes through ThemeManager so the theme keeps it
+            else
+                Library.Scheme.OutlineColor = Colour
+                Library:UpdateColorsUsingRegistry()
+            end
+        end, "None", Library.Scheme.OutlineColor)
+
+        --// Liquid Glass \\--
+        Builder.Slider("Liquid Glass", "GlassStrength", "Glass strength", 5, 90, "%", function()
+            return FX().LiquidGlass.Transparency
+        end, function(Value)
+            FX().LiquidGlass.Transparency = Value
+        end, "LiquidGlass", 100)
+        Builder.Slider("Liquid Glass", "GlassBlur", "Glass blur", 0, 40, "", function()
+            return FX().LiquidGlass.Blur
+        end, function(Value)
+            FX().LiquidGlass.Blur = Value
+        end, "LiquidGlass")
+
+        --// Animated Outline (applies to every outline of the UI: groupboxes, toggles, buttons, ...) \\--
+        Builder.Picker("Animated Outline", "OutlineAnim1", "Outline color 1", function()
+            return FX().Outline.Colour1
+        end, function(Hex)
+            FX().Outline.Colour1 = Hex
+        end, "Outline", Color3.fromRGB(255, 0, 80))
+        Builder.Picker("Animated Outline", "OutlineAnim2", "Outline color 2", function()
+            return FX().Outline.Colour2
+        end, function(Hex)
+            FX().Outline.Colour2 = Hex
+        end, "Outline", Color3.fromRGB(80, 0, 255))
+        Builder.Slider("Animated Outline", "OutlineSpeed", "Outline speed", 10, 360, "", function()
+            return FX().Outline.Speed
+        end, function(Value)
+            FX().Outline.Speed = Value
+        end, "Outline")
+
+        --// Gradient \\--
+        Builder.Picker("Gradient", "Gradient1", "Gradient color 1", function()
+            return FX().Gradient.Colour1
+        end, function(Hex)
+            FX().Gradient.Colour1 = Hex
+        end, "Gradient", Color3.fromRGB(255, 0, 80))
+        Builder.Picker("Gradient", "Gradient2", "Gradient color 2", function()
+            return FX().Gradient.Colour2
+        end, function(Hex)
+            FX().Gradient.Colour2 = Hex
+        end, "Gradient", Color3.fromRGB(80, 0, 255))
+        Builder.Slider("Gradient", "GradientAngle", "Gradient angle", 0, 360, "°", function()
+            return FX().Gradient.Rotation
+        end, function(Value)
+            FX().Gradient.Rotation = Value
+        end, "Gradient")
+        Builder.Slider("Gradient", "GradientSpeed", "Gradient speed", 0, 180, "", function()
+            return FX().Gradient.Speed
+        end, function(Value)
+            FX().Gradient.Speed = Value
+        end, "Gradient")
+        Builder.Slider("Gradient", "GradientStrength", "Gradient strength", 5, 95, "%", function()
+            return FX().Gradient.Strength
+        end, function(Value)
+            FX().Gradient.Strength = Value
+        end, "Gradient", 100)
+
+        --// Glow \\--
+        Builder.Picker("Glow", "GlowColor", "Glow color", function()
+            return FX().Glow.Colour
+        end, function(Hex)
+            FX().Glow.Colour = Hex
+        end, "Glow", Color3.fromRGB(125, 85, 255))
+        Builder.Slider("Glow", "GlowIntensity", "Glow intensity", 5, 100, "%", function()
+            return FX().Glow.Intensity
+        end, function(Value)
+            FX().Glow.Intensity = Value
+        end, "Glow", 100)
+        local PulseToggle = Builder.Group("Glow", self:AddToggle(Builder.Track("GlowPulse"), {
+            Text = "Glow pulse",
+            Default = FX().Glow.Pulse,
+            Callback = function(Value)
+                if Library.ThemeFXLoading then
+                    return
+                end
+                FX().Glow.Pulse = Value
+                Library:ApplyThemeFX("Glow")
+            end,
+        }))
+        table.insert(Builder.Syncs, function()
+            PulseToggle:SetValue(FX().Glow.Pulse)
+        end)
+
+        --// Animated Background \\--
+        local ModeDropdown = Builder.Group("Animated Background", self:AddDropdown(Builder.Track("BackgroundMode"), {
+            Text = "Background style",
+            Values = Library.ThemeFXBackgroundModes,
+            Multi = false,
+            Callback = function(Value)
+                if Library.ThemeFXLoading or typeof(Value) ~= "string" then
+                    return
+                end
+                FX().Background.Mode = Value
+                Library:ApplyThemeFX("Background")
+            end,
+        }))
+        table.insert(Builder.Syncs, function()
+            ModeDropdown:SetValue(FX().Background.Mode)
+        end)
+        Builder.Picker("Animated Background", "Background1", "Background color 1", function()
+            return FX().Background.Colour1
+        end, function(Hex)
+            FX().Background.Colour1 = Hex
+        end, "Background", Color3.fromRGB(27, 27, 58))
+        Builder.Picker("Animated Background", "Background2", "Background color 2", function()
+            return FX().Background.Colour2
+        end, function(Hex)
+            FX().Background.Colour2 = Hex
+        end, "Background", Color3.fromRGB(90, 29, 110))
+        Builder.Slider("Animated Background", "BackgroundSpeed", "Background speed", 1, 100, "", function()
+            return FX().Background.Speed
+        end, function(Value)
+            FX().Background.Speed = Value
+        end, "Background")
+
+        local function SyncAll()
+            local Selected = {}
+            for Name in FX().Effects do
+                Selected[Name] = true
+            end
+            Dropdown:SetValue(Selected)
+            for _, Sync in Builder.Syncs do
+                Sync()
+            end
+            Builder.RefreshGroups(function(Name)
+                return FX().Effects[Name] == true
+            end)
+        end
+
+        table.insert(Library.ThemeFXSync, SyncAll)
+        SyncAll()
+        Library.ThemeFXLoading = Previous
+
+        return Dropdown
+    end
+
+    function Funcs:AddThemeGradients(Idx, Info)
+        if self.Destroyed then return nil end
+
+        local Prefix
+        Prefix, Info = ThemeFXArgs(Idx, Info, "ThemeParts")
+
+        local Previous = Library.ThemeFXLoading
+        Library.ThemeFXLoading = true
+
+        local Builder = CreateThemeFXBuilder(self, Prefix)
+        local function FX()
+            return Library.ThemeFX
+        end
+
+        local Dropdown = self:AddDropdown(Builder.Track("Parts"), {
+            Text = Info.Title or "Gradient parts",
+            Values = Library.ThemeFXPartNames,
+            Multi = true,
+            Callback = function(Value)
+                if Library.ThemeFXLoading then
+                    return
+                end
+
+                for _, PartName in Library.ThemeFXPartNames do
+                    local Index = Library.ThemeFXPartIndexes[PartName]
+                    if Value[PartName] == true then
+                        if typeof(FX().Parts[Index]) ~= "table" then
+                            -- First time: start from the current theme colour and a shifted hue
+                            local Base = Library.Scheme[Index] or Color3.new(1, 1, 1)
+                            local Hue, Saturation, Brightness = Base:ToHSV()
+                            local Second = Color3.fromHSV((Hue + 0.18) % 1, math.max(Saturation, 0.5), math.max(Brightness, 0.6))
+                            FX().Parts[Index] = { Colour1 = Base:ToHex(), Colour2 = Second:ToHex(), Rotation = 45, Speed = 0 }
+                        end
+                    else
+                        FX().Parts[Index] = nil
+                    end
+                end
+
+                Builder.RefreshGroups(function(Name)
+                    return typeof(FX().Parts[Library.ThemeFXPartIndexes[Name]]) == "table"
+                end)
+                for _, Sync in Builder.Syncs do
+                    Sync()
+                end
+                Library:ApplyThemeFX("Parts")
+            end,
+        })
+
+        for _, PartName in Library.ThemeFXPartNames do
+            local Index = Library.ThemeFXPartIndexes[PartName]
+            local function Part()
+                return FX().Parts[Index] or { Colour1 = "ffffff", Colour2 = "000000", Rotation = 45, Speed = 0 }
+            end
+
+            Builder.Picker(PartName, PartName .. "1", PartName .. " color 1", function()
+                return Part().Colour1
+            end, function(Hex)
+                if FX().Parts[Index] then
+                    FX().Parts[Index].Colour1 = Hex
+                end
+            end, "Parts", Color3.new(1, 1, 1))
+            Builder.Picker(PartName, PartName .. "2", PartName .. " color 2", function()
+                return Part().Colour2
+            end, function(Hex)
+                if FX().Parts[Index] then
+                    FX().Parts[Index].Colour2 = Hex
+                end
+            end, "Parts", Color3.new(0, 0, 0))
+            Builder.Slider(PartName, PartName .. "Angle", PartName .. " angle", 0, 360, "°", function()
+                return Part().Rotation
+            end, function(Value)
+                if FX().Parts[Index] then
+                    FX().Parts[Index].Rotation = Value
+                end
+            end, "Parts")
+            Builder.Slider(PartName, PartName .. "Speed", PartName .. " speed", 0, 180, "", function()
+                return Part().Speed
+            end, function(Value)
+                if FX().Parts[Index] then
+                    FX().Parts[Index].Speed = Value
+                end
+            end, "Parts")
+        end
+
+        local function SyncAll()
+            local Selected = {}
+            for _, PartName in Library.ThemeFXPartNames do
+                if typeof(FX().Parts[Library.ThemeFXPartIndexes[PartName]]) == "table" then
+                    Selected[PartName] = true
+                end
+            end
+            Dropdown:SetValue(Selected)
+            for _, Sync in Builder.Syncs do
+                Sync()
+            end
+            Builder.RefreshGroups(function(Name)
+                return Selected[Name] == true
+            end)
+        end
+
+        table.insert(Library.ThemeFXSync, SyncAll)
+        SyncAll()
+        Library.ThemeFXLoading = Previous
+
+        return Dropdown
+    end
+
+    function Funcs:AddThemeMedia(Idx, Info)
+        if self.Destroyed then return nil end
+
+        local Prefix
+        Prefix, Info = ThemeFXArgs(Idx, Info, "ThemeMedia")
+
+        local Previous = Library.ThemeFXLoading
+        Library.ThemeFXLoading = true
+
+        local Builder = CreateThemeFXBuilder(self, Prefix)
+        local function FX()
+            return Library.ThemeFX
+        end
+
+        local Pending = FX().Video.Source
+        local SourceInput = self:AddInput(Builder.Track("VideoSource"), {
+            Text = Info.Title or "Video link or file",
+            Default = FX().Video.Source,
+            Placeholder = "https://.../video.webm  or  folder/video.webm",
+            ClearTextOnFocus = false,
+            Callback = function(Value)
+                Pending = Value
+            end,
+        })
+        self:AddButton({
+            Text = "Load video",
+            Func = function()
+                FX().Video.Source = Pending
+                Library:ApplyThemeFX("Video")
+            end,
+        })
+        self:AddButton({
+            Text = "Remove video",
+            Func = function()
+                Pending = ""
+                FX().Video.Source = ""
+                Library.ThemeFXLoading = true
+                SourceInput:SetValue("")
+                Library.ThemeFXLoading = false
+                Library:ApplyThemeFX("Video")
+            end,
+        })
+        local LoopToggle = self:AddToggle(Builder.Track("VideoLoop"), {
+            Text = "Loop video",
+            Default = FX().Video.Loop,
+            Callback = function(Value)
+                if Library.ThemeFXLoading then
+                    return
+                end
+                FX().Video.Loop = Value
+                Library:ApplyThemeFX("Video")
+            end,
+        })
+        Builder.Slider(nil, "VideoVolume", "Video volume", 0, 100, "%", function()
+            return FX().Video.Volume
+        end, function(Value)
+            FX().Video.Volume = Value
+        end, "Video", 100)
+
+        local function SyncAll()
+            Pending = FX().Video.Source
+            SourceInput:SetValue(FX().Video.Source)
+            LoopToggle:SetValue(FX().Video.Loop)
+            for _, Sync in Builder.Syncs do
+                Sync()
+            end
+        end
+
+        table.insert(Library.ThemeFXSync, SyncAll)
+        Library.ThemeFXLoading = Previous
+
+        return SourceInput
+    end
+
+    function Funcs:AddDetachMenu(Idx, Info)
+        if self.Destroyed then return nil end
+
+        local Prefix
+        Prefix, Info = ThemeFXArgs(Idx, Info, "Detach")
+
+        local Sections = {
+            { Name = "Title", Text = "Detach icon & title" },
+            { Name = "Search", Text = "Detach search bar" },
+            { Name = "Tabs", Text = "Detach tabs" },
+        }
+
+        local Checkboxes = {}
+        local Syncing = false
+
+        for _, Section in Sections do
+            Checkboxes[Section.Name] = self:AddCheckbox(Prefix .. "_" .. Section.Name, {
+                Text = Section.Text,
+                Default = false,
+                Callback = function(Value)
+                    if Syncing then
+                        return
+                    end
+                    local Window = Library.Window
+                    if Window and Window.DetachSection then
+                        Window:DetachSection(Section.Name, Value)
+                    end
+                end,
+            })
+        end
+
+        -- The "Dock" button / right-click drag change sections too, keep the checkboxes in step
+        local Window = Library.Window
+        if Window and Window.OnSectionChanged then
+            Window:OnSectionChanged(function(Name, Detached)
+                local Checkbox = Checkboxes[Name]
+                if Checkbox and Checkbox.Value ~= Detached then
+                    Syncing = true
+                    Checkbox:SetValue(Detached)
+                    Syncing = false
+                end
+            end)
+        end
+
+        return Checkboxes
     end
 
     function Funcs:AddLabel(...)
@@ -11447,6 +12389,7 @@ function Library:CreateWindow(WindowInfo)
     local FooterLabel
     local TopBar
     local TabDragState = { Active = false, BlockUntil = 0 }
+    local DetachedSections = {} -- [name] = state, filled by Window:DetachSection
     local WindowSnapConfig = {
         Enabled = WindowInfo.Snapping,
         Distance = WindowInfo.SnapDistance,
@@ -12692,9 +13635,13 @@ function Library:CreateWindow(WindowInfo)
 
         DividerLine.Position = UDim2.fromOffset(Width, 0)
 
-        TitleHolder.Size = UDim2.new(0, Width, 1, 0)
+        if not DetachedSections.Title then
+            TitleHolder.Size = UDim2.new(0, Width, 1, 0)
+        end
         RightWrapper.Size = UDim2.new(1, -Width - 57 - 1, 1, -16)
-        Tabs.Size = UDim2.new(0, Width, 1, -70)
+        if not DetachedSections.Tabs then
+            Tabs.Size = UDim2.new(0, Width, 1, -70)
+        end
         Container.Size = UDim2.new(1, -Width - 1, 1, -70)
 
         if WindowInfo.EnableCompacting then
@@ -13956,6 +14903,24 @@ function Library:CreateWindow(WindowInfo)
             return Group
         end
 
+        -- Tab:AddThemeFXMenu() builds the effects, part gradients, background media and detach groupboxes in this tab
+        function Tab:AddThemeFXMenu(Idx, Info)
+            Info = typeof(Info) == "table" and Info or {}
+
+            local Effects = Tab:AddGroupbox({ Side = 1, Name = "Effects", IconName = "sparkles" })
+            local Parts = Tab:AddGroupbox({ Side = 2, Name = "Part gradients", IconName = "palette" })
+            local Media = Tab:AddGroupbox({ Side = 2, Name = "Background media", IconName = "film" })
+            local Layout = Tab:AddGroupbox({ Side = 1, Name = "Layout", IconName = "layout-dashboard" })
+
+            local Prefix = tostring(Idx or "ThemeFX")
+            Effects:AddThemeEffects(Prefix, Info)
+            Parts:AddThemeGradients(Prefix .. "Parts", Info)
+            Media:AddThemeMedia(Prefix .. "Media", Info)
+            Layout:AddDetachMenu(Prefix .. "Detach", Info)
+
+            return { Effects = Effects, Parts = Parts, Media = Media, Layout = Layout }
+        end
+
         function Tab:Hover(Hovering)
             if Library.ActiveTab == Tab then
                 return
@@ -15190,6 +16155,9 @@ function Library:CreateWindow(WindowInfo)
             VisibleConnection = nil,
         }
 
+        -- Animated background / video background, both make the panels see-through like the full gradient does
+        local MediaState = { AnimatedBackground = false, Video = false }
+
         local GradientOptions = {
             Rotation = tonumber(WindowInfo.GradientRotation) or 45,
             Speed = tonumber(WindowInfo.GradientSpeed) or 0,
@@ -15382,14 +16350,27 @@ function Library:CreateWindow(WindowInfo)
             Enabled = false,
         }
 
+        -- One place decides how see-through the panels are: full gradient > liquid glass > animated background / video
+        local function ApplySurfaceTransparency()
+            if FullOptions.Enabled then
+                Library:SetGradientSurfaceTransparency(FullOptions.Transparency)
+            elseif Glass.Enabled then
+                Library:SetGradientSurfaceTransparency(Glass.PanelTransparency)
+            elseif MediaState.AnimatedBackground or MediaState.Video then
+                Library:SetGradientSurfaceTransparency(0.6)
+            else
+                Library:SetGradientSurfaceTransparency(nil)
+            end
+        end
+
         local function GetBaseGradient()
             return WindowInfo.GradientColour or WindowInfo.GradienColour or WindowInfo.GradientColor or WindowInfo.GradientColours
         end
 
         local function RefreshFullGradient()
             if not FullOptions.Enabled then
-                -- Liquid glass keeps the panels see-through even without the full gradient
-                Library:SetGradientSurfaceTransparency(Glass.Enabled and Glass.PanelTransparency or nil)
+                -- Liquid glass / animated background keep the panels see-through even without the full gradient
+                ApplySurfaceTransparency()
                 -- Back to the gradient given to CreateWindow (or none)
                 Window:SetGradient(GetBaseGradient())
                 return
@@ -15404,12 +16385,15 @@ function Library:CreateWindow(WindowInfo)
             end
 
             Window:SetGradient(List, FullOptions.Rotation)
-            Library:SetGradientSurfaceTransparency(FullOptions.Transparency)
+            ApplySurfaceTransparency()
         end
 
         -- Transparency = how see-through the panels are (0 = solid panels, 0.95 = almost only the gradient)
-        function Window:SetFullGradient(Enabled: boolean, Colours: any?, Rotation: number?, Transparency: number?)
+        function Window:SetFullGradient(Enabled: boolean, Colours: any?, Rotation: number?, Transparency: number?, Speed: number?)
             FullOptions.Enabled = not not Enabled
+            if Speed ~= nil then
+                GradientOptions.Speed = Speed -- degrees per second, 0 = static
+            end
             if Colours ~= nil then
                 FullOptions.Colours = Colours
             end
@@ -15628,9 +16612,7 @@ function Library:CreateWindow(WindowInfo)
 
             if Glass.Enabled then
                 BuildGlassDecor()
-                if not FullOptions.Enabled then
-                    Library:SetGradientSurfaceTransparency(Glass.PanelTransparency)
-                end
+                ApplySurfaceTransparency()
 
                 if not Glass.VisibleConnection then
                     Glass.VisibleConnection = MainFrame:GetPropertyChangedSignal("Visible"):Connect(RefreshGlassBlur)
@@ -15638,9 +16620,7 @@ function Library:CreateWindow(WindowInfo)
                 end
             else
                 ClearGlassDecor()
-                if WasEnabled and not FullOptions.Enabled then
-                    Library:SetGradientSurfaceTransparency(nil)
-                end
+                ApplySurfaceTransparency()
             end
 
             RefreshGlassBlur()
@@ -15660,6 +16640,793 @@ function Library:CreateWindow(WindowInfo)
         if StartGlass ~= nil and StartGlass ~= false then
             Window:SetLiquidGlass(true, typeof(StartGlass) == "table" and StartGlass or nil)
         end
+
+        --// UI Glow \\--
+        -- Window:SetGlow(Enabled, Color3, Intensity 0-1, Pulse)
+        -- A soft coloured halo behind the window, built from stacked rounded frames (no asset needed)
+        local GlowState = {
+            Enabled = false,
+            Color = Color3.fromRGB(125, 85, 255),
+            Intensity = 0.55,
+            Pulse = true,
+            Size = 26, -- how far the halo reaches outside the window (pixels)
+            Layers = 14,
+            Container = nil,
+            Frames = {},
+            Strokes = {},
+            Radius = nil,
+            Connection = nil,
+        }
+
+        local function DestroyGlow()
+            if GlowState.Connection then
+                GlowState.Connection:Disconnect()
+                GlowState.Connection = nil
+            end
+            if GlowState.Container then
+                GlowState.Container:Destroy()
+                GlowState.Container = nil
+            end
+            table.clear(GlowState.Frames)
+            table.clear(GlowState.Strokes)
+            GlowState.Radius = nil
+        end
+
+        -- The halo is a set of thin rings around the window, each one fainter than the one inside it.
+        -- Rings (not filled frames) so the inside of a see-through window is not tinted.
+        local function BuildGlowLayers()
+            for _, Layer in GlowState.Frames do
+                Layer:Destroy()
+            end
+            table.clear(GlowState.Frames)
+            table.clear(GlowState.Strokes)
+
+            GlowState.Radius = WindowInfo.CornerRadius
+            local Step = GlowState.Size / GlowState.Layers
+            for Index = 1, GlowState.Layers do
+                local Inner = Step * (Index - 1) -- where this ring starts, measured from the window edge
+
+                local Layer = Instance.new("Frame")
+                Layer.Name = "GlowRing" .. Index
+                Layer.Active = false
+                Layer.AnchorPoint = Vector2.new(0.5, 0.5)
+                Layer.BackgroundTransparency = 1
+                Layer.BorderSizePixel = 0
+                Layer.Position = UDim2.fromScale(0.5, 0.5)
+                Layer.Size = UDim2.new(1, Inner * 2, 1, Inner * 2)
+                Layer.Parent = GlowState.Container
+
+                local Corner = Instance.new("UICorner")
+                Corner.CornerRadius = UDim.new(0, GlowState.Radius + Inner)
+                Corner.Parent = Layer
+
+                local Stroke = Instance.new("UIStroke")
+                Stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+                Stroke.Color = GlowState.Color
+                Stroke.Thickness = Step + 0.5 -- slight overlap, no gaps between rings
+                Stroke.Transparency = 1
+                Stroke.Parent = Layer
+
+                table.insert(GlowState.Frames, Layer)
+                table.insert(GlowState.Strokes, Stroke)
+            end
+        end
+
+        local function UpdateGlow()
+            local Container = GlowState.Container
+            if not (Container and MainFrame and MainFrame.Parent) then
+                return
+            end
+
+            Container.Visible = GlowState.Enabled and MainFrame.Visible
+            if not Container.Visible then
+                return
+            end
+
+            -- Follows the window (position, size) from behind
+            Container.Position = UDim2.fromOffset(MainFrame.AbsolutePosition.X, MainFrame.AbsolutePosition.Y)
+            Container.Size = UDim2.fromOffset(MainFrame.AbsoluteSize.X, MainFrame.AbsoluteSize.Y)
+
+            if GlowState.Radius ~= WindowInfo.CornerRadius then
+                BuildGlowLayers()
+            end
+
+            local Strength = GlowState.Intensity
+            if GlowState.Pulse then
+                Strength *= 0.75 + 0.25 * math.sin(os.clock() * 2.2)
+            end
+            for Index, Stroke in GlowState.Strokes do
+                -- Fades out quadratically with the distance from the window
+                local Fade = 1 - (Index - 1) / GlowState.Layers
+                Stroke.Transparency = 1 - Strength * Fade * Fade
+            end
+        end
+
+        function Window:SetGlow(Enabled: boolean, Color: Color3?, Intensity: number?, Pulse: boolean?)
+            if typeof(Color) == "Color3" then
+                GlowState.Color = Color
+            end
+            if tonumber(Intensity) then
+                GlowState.Intensity = math.clamp(Intensity, 0, 1)
+            end
+            if Pulse ~= nil then
+                GlowState.Pulse = not not Pulse
+            end
+            GlowState.Enabled = not not Enabled
+
+            if not GlowState.Enabled then
+                DestroyGlow()
+                return
+            end
+
+            if not GlowState.Container then
+                local Container = Instance.new("Frame")
+                Container.Name = "WindowGlow"
+                Container.Active = false
+                Container.BackgroundTransparency = 1
+                -- Behind the window: same parent, lower ZIndex
+                Container.ZIndex = MainFrame.ZIndex - 1
+                Container.Parent = MainFrame.Parent
+                GlowState.Container = Container
+
+                BuildGlowLayers()
+                GlowState.Connection = RunService.RenderStepped:Connect(UpdateGlow)
+                Library:GiveSignal(GlowState.Connection)
+            else
+                for _, Stroke in GlowState.Strokes do
+                    Stroke.Color = GlowState.Color
+                end
+            end
+
+            UpdateGlow()
+        end
+
+        Library:OnUnload(DestroyGlow)
+
+        --// Animated background \\--
+        -- Window:SetAnimatedBackground("Flow" | "Aurora" | "Particles" | "Pulse" | nil, Color1, Color2, Speed 1-100)
+        local BackgroundState = {
+            Mode = nil,
+            Color1 = Color3.fromRGB(27, 27, 58),
+            Color2 = Color3.fromRGB(90, 29, 110),
+            Speed = 20,
+            Container = nil,
+            Connection = nil,
+            Update = nil,
+        }
+
+        local function DestroyAnimatedBackground()
+            if BackgroundState.Connection then
+                BackgroundState.Connection:Disconnect()
+                BackgroundState.Connection = nil
+            end
+            if BackgroundState.Container then
+                for _, Corner in BackgroundState.Container:GetChildren() do
+                    local Index = table.find(Library.Corners, Corner)
+                    if Index then
+                        table.remove(Library.Corners, Index)
+                    end
+                end
+                BackgroundState.Container:Destroy()
+                BackgroundState.Container = nil
+            end
+            BackgroundState.Update = nil
+        end
+
+        local function BuildAnimatedBackground()
+            DestroyAnimatedBackground()
+
+            local Color1, Color2 = BackgroundState.Color1, BackgroundState.Color2
+            local Mode = BackgroundState.Mode
+
+            local Container = Instance.new("Frame")
+            Container.Name = "AnimatedBackground"
+            Container.Active = false
+            Container.BackgroundTransparency = 1
+            Container.ClipsDescendants = true
+            Container.Size = UDim2.fromScale(1, 1)
+            Container.ZIndex = 0
+            Container.Parent = MainFrame
+
+            local Corner = Instance.new("UICorner")
+            Corner.CornerRadius = UDim.new(0, Library.CornerRadius)
+            Corner.Parent = Container
+            table.insert(Library.Corners, Corner)
+
+            BackgroundState.Container = Container
+
+            if Mode == "Flow" then
+                local Layer = Instance.new("Frame")
+                Layer.BackgroundColor3 = Color3.new(1, 1, 1)
+                Layer.BorderSizePixel = 0
+                Layer.Size = UDim2.fromScale(1, 1)
+                Layer.Parent = Container
+
+                local Gradient = Instance.new("UIGradient")
+                Gradient.Color = ColorSequence.new({
+                    ColorSequenceKeypoint.new(0, Color1),
+                    ColorSequenceKeypoint.new(0.5, Color2),
+                    ColorSequenceKeypoint.new(1, Color1),
+                })
+                Gradient.Parent = Layer
+
+                BackgroundState.Update = function()
+                    Gradient.Rotation = (os.clock() * BackgroundState.Speed * 3) % 360
+                end
+            elseif Mode == "Pulse" then
+                local Layer = Instance.new("Frame")
+                Layer.BackgroundColor3 = Color1
+                Layer.BorderSizePixel = 0
+                Layer.Size = UDim2.fromScale(1, 1)
+                Layer.Parent = Container
+
+                BackgroundState.Update = function()
+                    local Alpha = 0.5 + 0.5 * math.sin(os.clock() * BackgroundState.Speed * 0.06)
+                    Layer.BackgroundColor3 = BackgroundState.Color1:Lerp(BackgroundState.Color2, Alpha)
+                end
+            elseif Mode == "Aurora" then
+                local Base = Instance.new("Frame")
+                Base.BackgroundColor3 = Color1:Lerp(Color3.new(0, 0, 0), 0.55)
+                Base.BorderSizePixel = 0
+                Base.Size = UDim2.fromScale(1, 1)
+                Base.Parent = Container
+
+                -- Wide soft bands that drift and tilt on top of the dark base
+                local Bands = {}
+                local BandColours = { Color2, Color1:Lerp(Color2, 0.5), Color2:Lerp(Color3.new(1, 1, 1), 0.25) }
+                for Index, Colour in BandColours do
+                    local Band = Instance.new("Frame")
+                    Band.AnchorPoint = Vector2.new(0.5, 0.5)
+                    Band.BackgroundColor3 = Colour
+                    Band.BorderSizePixel = 0
+                    Band.Size = UDim2.fromScale(1.6, 0.55)
+                    Band.Parent = Container
+
+                    local Fade = Instance.new("UIGradient")
+                    Fade.Rotation = 90
+                    Fade.Transparency = NumberSequence.new({
+                        NumberSequenceKeypoint.new(0, 1),
+                        NumberSequenceKeypoint.new(0.5, 0.55),
+                        NumberSequenceKeypoint.new(1, 1),
+                    })
+                    Fade.Parent = Band
+
+                    Bands[Index] = Band
+                end
+
+                BackgroundState.Update = function()
+                    local Time = os.clock() * BackgroundState.Speed * 0.04
+                    for Index, Band in Bands do
+                        local Phase = Time + Index * 2.1
+                        Band.Position = UDim2.fromScale(0.5 + math.sin(Phase * 0.7) * 0.12, 0.25 + (Index - 1) * 0.25 + math.cos(Phase) * 0.1)
+                        Band.Rotation = math.sin(Phase * 0.5) * 18
+                    end
+                end
+            elseif Mode == "Particles" then
+                local Dots = {}
+                for Index = 1, 32 do
+                    local Dot = Instance.new("Frame")
+                    local Size = math.random(2, 5)
+                    Dot.BackgroundColor3 = if Index % 2 == 0 then Color1:Lerp(Color3.new(1, 1, 1), 0.35) else Color2:Lerp(Color3.new(1, 1, 1), 0.35)
+                    Dot.BackgroundTransparency = 0.35 + math.random() * 0.45
+                    Dot.BorderSizePixel = 0
+                    Dot.Size = UDim2.fromOffset(Size, Size)
+                    Dot.Position = UDim2.fromScale(math.random(), math.random())
+                    Dot.Parent = Container
+
+                    local DotCorner = Instance.new("UICorner")
+                    DotCorner.CornerRadius = UDim.new(1, 0)
+                    DotCorner.Parent = Dot
+
+                    table.insert(Dots, { Frame = Dot, X = math.random(), Y = math.random(), Rise = 0.02 + math.random() * 0.05, Sway = math.random() * 6 })
+                end
+
+                local Base = Instance.new("Frame")
+                Base.BackgroundColor3 = Color1:Lerp(Color3.new(0, 0, 0), 0.6)
+                Base.BorderSizePixel = 0
+                Base.Size = UDim2.fromScale(1, 1)
+                Base.ZIndex = 0
+                Base.Parent = Container
+                for _, Dot in Dots do
+                    Dot.Frame.ZIndex = 1
+                end
+
+                local LastTime = os.clock()
+                BackgroundState.Update = function()
+                    local Now = os.clock()
+                    local DeltaTime = Now - LastTime
+                    LastTime = Now
+
+                    for _, Dot in Dots do
+                        Dot.Y -= Dot.Rise * (BackgroundState.Speed / 20) * DeltaTime
+                        if Dot.Y < -0.05 then
+                            Dot.Y = 1.05
+                            Dot.X = math.random()
+                        end
+                        Dot.Frame.Position = UDim2.fromScale(Dot.X + math.sin(Now * 0.6 + Dot.Sway) * 0.015, Dot.Y)
+                    end
+                end
+            end
+
+            BackgroundState.Connection = RunService.RenderStepped:Connect(function()
+                if BackgroundState.Update and MainFrame.Visible then
+                    BackgroundState.Update()
+                end
+            end)
+            Library:GiveSignal(BackgroundState.Connection)
+        end
+
+        function Window:SetAnimatedBackground(Mode: string?, Color1: Color3?, Color2: Color3?, Speed: number?)
+            if typeof(Color1) == "Color3" then
+                BackgroundState.Color1 = Color1
+            end
+            if typeof(Color2) == "Color3" then
+                BackgroundState.Color2 = Color2
+            end
+            if tonumber(Speed) then
+                BackgroundState.Speed = math.clamp(Speed, 1, 100)
+            end
+
+            if Mode == nil or not table.find(Library.ThemeFXBackgroundModes, Mode) then
+                BackgroundState.Mode = nil
+                DestroyAnimatedBackground()
+                MediaState.AnimatedBackground = false
+                ApplySurfaceTransparency()
+                return
+            end
+
+            BackgroundState.Mode = Mode
+            MediaState.AnimatedBackground = true
+            BuildAnimatedBackground()
+            ApplySurfaceTransparency()
+        end
+
+        Library:OnUnload(DestroyAnimatedBackground)
+
+        --// Video background \\--
+        -- Window:SetBackgroundVideo(Source, { Loop = true, Volume = 0 })
+        -- Source: an http(s) link (downloaded once into RedMagma/Media), a file in the executor workspace,
+        -- an rbxassetid, or ""/nil to remove the video. Needs an executor with getcustomasset for links and files.
+        local VideoState = { Source = "", Frame = nil, Token = 0 }
+
+        local function DestroyVideo()
+            if VideoState.Frame then
+                VideoState.Frame:Destroy()
+                VideoState.Frame = nil
+            end
+            VideoState.Source = ""
+            MediaState.Video = false
+        end
+
+        local function ResolveMediaAsset(Source: string): (string?, string?)
+            if tonumber(Source) then
+                return "rbxassetid://" .. Source
+            end
+            if string.match(Source, "^rbxassetid://") or string.match(Source, "^rbxasset://") then
+                return Source
+            end
+
+            local GetAsset = getcustomasset or getsynasset
+            if not GetAsset then
+                return nil, "This executor has no getcustomasset"
+            end
+
+            if string.match(Source, "^https?://") then
+                local Path = Source
+                local Hash = 5381
+                for Index = 1, #Source do
+                    Hash = (Hash * 33 + string.byte(Source, Index)) % 4294967296
+                end
+                local Extension = string.match((string.gsub(Source, "[%?#].*$", "")), "%.(%w+)$")
+                if not Extension or #Extension > 5 then
+                    Extension = "webm"
+                end
+
+                pcall(makefolder, "RedMagma")
+                pcall(makefolder, "RedMagma/Media")
+                Path = string.format("RedMagma/Media/%d.%s", Hash, Extension)
+
+                if not isfile(Path) then
+                    local Success, Data = pcall(function()
+                        return game:HttpGet(Source)
+                    end)
+                    if not Success or typeof(Data) ~= "string" or #Data == 0 then
+                        return nil, "Could not download the video"
+                    end
+                    local Written = pcall(writefile, Path, Data)
+                    if not Written then
+                        return nil, "Could not save the video"
+                    end
+                end
+
+                return GetAsset(Path)
+            end
+
+            if isfile and isfile(Source) then
+                return GetAsset(Source)
+            end
+            return nil, "File not found: " .. Source
+        end
+
+        function Window:SetBackgroundVideo(Source: string?, Options: { Loop: boolean?, Volume: number? }?)
+            Options = Options or {}
+
+            if typeof(Source) ~= "string" or Source == "" then
+                VideoState.Token += 1
+                DestroyVideo()
+                ApplySurfaceTransparency()
+                return
+            end
+
+            -- Same video already playing: only update the settings
+            if VideoState.Frame and VideoState.Source == Source then
+                if Options.Loop ~= nil then
+                    VideoState.Frame.Looped = not not Options.Loop
+                end
+                if tonumber(Options.Volume) then
+                    VideoState.Frame.Volume = math.clamp(Options.Volume, 0, 1)
+                end
+                return
+            end
+
+            VideoState.Token += 1
+            local Token = VideoState.Token
+
+            task.spawn(function()
+                local Asset, ErrorMessage = ResolveMediaAsset(Source)
+                if Token ~= VideoState.Token then
+                    return -- a newer request replaced this one
+                end
+                if not Asset then
+                    Library:Notify(ErrorMessage or "Could not load the video", 4)
+                    return
+                end
+
+                DestroyVideo()
+
+                local Frame = Instance.new("VideoFrame")
+                Frame.Name = "BackgroundVideo"
+                Frame.Active = false
+                Frame.BackgroundTransparency = 1
+                Frame.Looped = Options.Loop ~= false
+                Frame.Size = UDim2.fromScale(1, 1)
+                Frame.Volume = math.clamp(tonumber(Options.Volume) or 0, 0, 1)
+                Frame.ZIndex = 0
+                Frame.Video = Asset
+                Frame.Parent = MainFrame
+
+                local Corner = Instance.new("UICorner")
+                Corner.CornerRadius = UDim.new(0, Library.CornerRadius)
+                Corner.Parent = Frame
+                table.insert(Library.Corners, Corner)
+
+                Frame.Playing = MainFrame.Visible
+                Library:GiveSignal(MainFrame:GetPropertyChangedSignal("Visible"):Connect(function()
+                    if Frame.Parent then
+                        Frame.Playing = MainFrame.Visible
+                    end
+                end))
+
+                VideoState.Frame = Frame
+                VideoState.Source = Source
+                MediaState.Video = true
+                ApplySurfaceTransparency()
+            end)
+        end
+
+        Library:OnUnload(DestroyVideo)
+
+        --// Detachable sections \\--
+        -- Window:DetachSection("Title" | "Search" | "Tabs", true | false)   (Title = the icon + title area)
+        -- Hold the RIGHT mouse button on a section and drag it out. Drop it back on its slot, or press "Dock" on the panel, to put it back.
+        -- Groupboxes already pop out by holding the left button on their header and dragging.
+        local SectionGripHeight = 18
+        local SectionDefinitions = {
+            Title = {
+                Label = "Icon & title",
+                GetFrame = function()
+                    return TitleHolder
+                end,
+                GetHome = function() -- absolute position / size of the slot the section belongs to
+                    local Scale = Library.DPIScale
+                    return TopBar.AbsolutePosition, Vector2.new(Window:GetSidebarWidth() * Scale, TopBar.AbsoluteSize.Y)
+                end,
+            },
+            Search = {
+                Label = "Search",
+                GetFrame = function()
+                    return SearchBox
+                end,
+                GetHome = function()
+                    return RightWrapper.AbsolutePosition, RightWrapper.AbsoluteSize
+                end,
+            },
+            Tabs = {
+                Label = "Tabs",
+                GetFrame = function()
+                    return Tabs
+                end,
+                GetHome = function()
+                    local Scale = Library.DPIScale
+                    return MainFrame.AbsolutePosition + Vector2.new(0, 49 * Scale),
+                        Vector2.new(Window:GetSidebarWidth() * Scale, MainFrame.AbsoluteSize.Y - 70 * Scale)
+                end,
+            },
+        }
+        local SectionListeners = {} -- called with (name, detached) after every change, the menu uses it to keep its checkboxes in sync
+        local TopBarDragReady = WindowInfo.DragFromIconBar == false -- the top bar already moves the window in that mode
+
+        function Window:OnSectionChanged(Callback: (string, boolean) -> ())
+            table.insert(SectionListeners, Callback)
+        end
+
+        function Window:IsSectionDetached(Name: string): boolean
+            return DetachedSections[Name] ~= nil
+        end
+
+        -- With the icon / title area floating, the top bar becomes the handle that moves the window
+        local function RefreshSectionDragHandles()
+            if WindowInfo.DragFromIconBar == false then
+                return
+            end
+
+            local TitleDetached = DetachedSections.Title ~= nil
+            TitleHolder:SetAttribute("DragDisabled", TitleDetached)
+
+            if TitleDetached and not TopBarDragReady then
+                TopBarDragReady = true
+                Library:MakeDraggable(
+                    MainFrame,
+                    TopBar,
+                    false,
+                    true,
+                    WindowSnapConfig,
+                    { Enabled = WindowInfo.SmoothDrag ~= false, Speed = WindowInfo.SmoothDragSpeed }
+                )
+            end
+            TopBar:SetAttribute("DragDisabled", not TitleDetached)
+        end
+
+        function Window:DetachSection(Name: string, Detached: boolean, At: Vector2?): GuiObject?
+            local Definition = SectionDefinitions[Name]
+            if not Definition then
+                return nil
+            end
+
+            Detached = Detached == true
+            local State = DetachedSections[Name]
+            if (State ~= nil) == Detached then
+                return State and State.Float
+            end
+
+            local Frame = Definition.GetFrame()
+
+            if Detached then
+                local Scale = Library.DPIScale
+                local Width = math.max(math.floor(Frame.AbsoluteSize.X / Scale + 0.5), 90)
+                local Height = math.max(math.floor(Frame.AbsoluteSize.Y / Scale + 0.5), 32)
+                local Start = At or Frame.AbsolutePosition
+
+                State = {
+                    Frame = Frame,
+                    Parent = Frame.Parent,
+                    Position = Frame.Position,
+                    Size = Frame.Size,
+                    LayoutOrder = Frame.LayoutOrder,
+                    AnchorPoint = Frame.AnchorPoint,
+                }
+
+                local Float = New("Frame", {
+                    Name = "Detached" .. Name,
+                    Active = true,
+                    BackgroundColor3 = "BackgroundColor",
+                    Position = UDim2.fromOffset(Start.X / Scale, Start.Y / Scale),
+                    Size = UDim2.fromOffset(Width, Height + SectionGripHeight),
+                    ZIndex = 2,
+                    Parent = Floats,
+                })
+                local FloatScale = New("UIScale", { Parent = Float })
+                table.insert(Library.Scales, FloatScale)
+                FloatScale.Scale = Library.DPIScale - (tonumber(Library.ScalesOffset[FloatScale]) or 0)
+
+                table.insert(
+                    Library.Corners,
+                    New("UICorner", {
+                        CornerRadius = UDim.new(0, Library.CornerRadius),
+                        Parent = Float,
+                    })
+                )
+                Library:AddOutline(Float)
+
+                local Grip = New("Frame", {
+                    BackgroundColor3 = "MainColor",
+                    Size = UDim2.new(1, 0, 0, SectionGripHeight),
+                    Parent = Float,
+                })
+                table.insert(
+                    Library.Corners,
+                    New("UICorner", {
+                        CornerRadius = UDim.new(0, Library.CornerRadius / 2),
+                        Parent = Grip,
+                    })
+                )
+                New("TextLabel", {
+                    BackgroundTransparency = 1,
+                    Position = UDim2.fromOffset(8, 0),
+                    Size = UDim2.new(1, -60, 1, 0),
+                    Text = Definition.Label,
+                    TextSize = 12,
+                    TextTransparency = 0.4,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    Parent = Grip,
+                })
+                local DockButton = New("TextButton", {
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    BackgroundTransparency = 1,
+                    Position = UDim2.new(1, -6, 0.5, 0),
+                    Size = UDim2.fromOffset(44, SectionGripHeight - 4),
+                    Text = "Dock",
+                    TextColor3 = "AccentColor",
+                    TextSize = 12,
+                    Parent = Grip,
+                })
+                Library:GiveSignal(DockButton.MouseButton1Click:Connect(function()
+                    Window:DetachSection(Name, false)
+                end))
+
+                -- The frame keeps its pixel size inside the panel
+                Frame.AnchorPoint = Vector2.zero
+                Frame.Position = UDim2.fromOffset(0, SectionGripHeight)
+                Frame.Size = UDim2.fromOffset(Width, Height)
+                Frame.Parent = Float
+
+                Library:MakeDraggable(
+                    Float,
+                    Grip,
+                    false,
+                    false,
+                    nil,
+                    { Enabled = WindowInfo.SmoothDrag ~= false, Speed = WindowInfo.SmoothDragSpeed }
+                )
+
+                State.Float = Float
+                State.VisibleConnection = MainFrame:GetPropertyChangedSignal("Visible"):Connect(function()
+                    Float.Visible = MainFrame.Visible
+                end)
+                Library:GiveSignal(State.VisibleConnection)
+                Float.Visible = MainFrame.Visible
+
+                DetachedSections[Name] = State
+            else
+                local Width = Window:GetSidebarWidth()
+
+                if State.VisibleConnection then
+                    State.VisibleConnection:Disconnect()
+                end
+
+                Frame.Parent = State.Parent
+                Frame.AnchorPoint = State.AnchorPoint
+                Frame.Position = State.Position
+                Frame.LayoutOrder = State.LayoutOrder
+                -- Sizes that depend on the sidebar width are recomputed, the others go back to what they were
+                if Name == "Title" then
+                    Frame.Size = UDim2.new(0, Width, 1, 0)
+                elseif Name == "Tabs" then
+                    Frame.Size = UDim2.new(0, Width, 1, -70)
+                else
+                    Frame.Size = State.Size
+                end
+
+                if State.Float then
+                    State.Float:Destroy()
+                end
+                DetachedSections[Name] = nil
+            end
+
+            RefreshSectionDragHandles()
+            if Name == "Title" and WindowInfo.EnableCompacting then
+                RefreshWindowTitleSize()
+            end
+
+            for _, Listener in SectionListeners do
+                task.spawn(Listener, Name, Detached)
+            end
+
+            return DetachedSections[Name] and DetachedSections[Name].Float or nil
+        end
+
+        -- Right mouse button: hold on a section and drag it out; release over its slot to dock it
+        do
+            local Pending: string? = nil
+            local Dragging: string? = nil
+            local PressPoint = Vector2.zero
+            local FloatStart = UDim2.new()
+
+            local function GetPoint(Input: InputObject): Vector2
+                return Vector2.new(Input.Position.X, Input.Position.Y)
+            end
+
+            Library:GiveSignal(UserInputService.InputBegan:Connect(function(Input, Processed)
+                if Input.UserInputType ~= Enum.UserInputType.MouseButton2 or not Library.Toggled or not MainFrame.Visible then
+                    return
+                end
+
+                local Point = GetPoint(Input)
+                for Name, Definition in SectionDefinitions do
+                    local Frame = Definition.GetFrame()
+                    if not DetachedSections[Name] and Frame and Frame.Visible and Library:MouseIsOverFrame(Frame, Point) then
+                        Pending = Name
+                        PressPoint = Point
+                        return
+                    end
+                end
+            end))
+
+            Library:GiveSignal(UserInputService.InputChanged:Connect(function(Input)
+                if Input.UserInputType ~= Enum.UserInputType.MouseMovement then
+                    return
+                end
+
+                local Point = GetPoint(Input)
+
+                if Pending and not Dragging and (Point - PressPoint).Magnitude >= 10 then
+                    local Name = Pending
+                    local Frame = SectionDefinitions[Name].GetFrame()
+                    local Float = Window:DetachSection(Name, true, Frame.AbsolutePosition)
+                    if Float then
+                        Dragging = Name
+                        FloatStart = Float.Position
+                    end
+                    Pending = nil
+                end
+
+                if Dragging then
+                    local State = DetachedSections[Dragging]
+                    if State and State.Float then
+                        local Delta = (Point - PressPoint) / Library.DPIScale
+                        State.Float.Position = UDim2.new(
+                            FloatStart.X.Scale,
+                            FloatStart.X.Offset + Delta.X,
+                            FloatStart.Y.Scale,
+                            FloatStart.Y.Offset + Delta.Y
+                        )
+                    end
+                end
+            end))
+
+            Library:GiveSignal(UserInputService.InputEnded:Connect(function(Input)
+                if Input.UserInputType ~= Enum.UserInputType.MouseButton2 then
+                    return
+                end
+
+                local Name = Dragging
+                Pending = nil
+                Dragging = nil
+
+                if Name and DetachedSections[Name] then
+                    local Point = GetPoint(Input)
+                    local HomePosition, HomeSize = SectionDefinitions[Name].GetHome()
+                    local Inside = Point.X >= HomePosition.X
+                        and Point.X <= HomePosition.X + HomeSize.X
+                        and Point.Y >= HomePosition.Y
+                        and Point.Y <= HomePosition.Y + HomeSize.Y
+
+                    if Inside then
+                        Window:DetachSection(Name, false)
+                    end
+                end
+            end))
+        end
+
+        Library:OnUnload(function()
+            for Name in DetachedSections do
+                local State = DetachedSections[Name]
+                if State and State.Float then
+                    State.Float:Destroy()
+                end
+            end
+            table.clear(DetachedSections)
+        end)
 
         local StartGradient = WindowInfo.GradientColour
             or WindowInfo.GradienColour
