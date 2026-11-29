@@ -339,6 +339,11 @@ local function BuildCurrentThemeData(): {[string]: any}
         ThemeData[SchemeIndex] = Library.Options[SchemeIndex].Value:ToHex()
     end
 
+    --// Effects menu (liquid glass, gradients, outline animation, glow, backgrounds): they belong to the theme, not to configs
+    if Library.GetThemeFX then
+        ThemeData.ThemeFX = Library:GetThemeFX()
+    end
+
     return ThemeData
 end
 
@@ -664,6 +669,12 @@ function ThemeManager:ApplyThemeData(ThemeData: any): (boolean, string?)
         elseif Index == "BackgroundImage" then
             if typeof(Value) ~= "string" then continue end
             ThemeManager.Library:SetBackgroundImage(Value)
+
+        elseif Index == "ThemeFX" then
+            if typeof(Value) == "table" and Library.SetThemeFX then
+                Library:SetThemeFX(Value)
+            end
+            continue
 
         elseif table.find(SchemeIndexes, Index) then
             local SuccessColor, Color = pcall(Color3.fromHex, Value)
