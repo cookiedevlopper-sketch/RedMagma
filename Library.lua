@@ -7239,7 +7239,9 @@ do
 
         function Builder.Picker(GroupName: string?, Name: string, Text: string, Get: () -> string, Set: (string) -> (), ApplyKey: string, Fallback: Color3)
             local Label = Groupbox:AddLabel(Text)
-            local Picker = Label:AddColorPicker(Builder.Track(Name), {
+            local Index = Builder.Track(Name)
+            -- AddColorPicker returns the label (for chaining), so the picker itself is read back from Options
+            Label:AddColorPicker(Index, {
                 Default = Library.HexToColour(Get(), Fallback),
                 Title = Text,
                 Callback = function(Value)
@@ -7253,8 +7255,11 @@ do
             if GroupName then
                 Builder.Group(GroupName, Label)
             end
+            local Picker = Library.Options[Index]
             table.insert(Builder.Syncs, function()
-                Picker:SetValueRGB(Library.HexToColour(Get(), Fallback))
+                if Picker and Picker.SetValueRGB then
+                    Picker:SetValueRGB(Library.HexToColour(Get(), Fallback))
+                end
             end)
             return Label, Picker
         end
