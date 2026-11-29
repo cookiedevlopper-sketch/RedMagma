@@ -361,6 +361,16 @@ function SaveManager:SetIgnoreIndexes(Indexes: {string}?)
     end
 end
 
+--// Effects menu controls belong to the theme (ThemeManager saves them), never to a config
+local function IsIgnored(Index: any): boolean
+    if SaveManager.Ignore[Index] then
+        return true
+    end
+
+    local Library = SaveManager.Library
+    return Library ~= nil and Library.ThemeOptionIndexes ~= nil and Library.ThemeOptionIndexes[Index] == true
+end
+
 function SaveManager:IgnoreThemeSettings()
     SaveManager:SetIgnoreIndexes({
         "BackgroundColor", "MainColor", "AccentColor", "OutlineColor", "FontColor", "FontFace", "BackgroundImage",
@@ -500,7 +510,7 @@ function SaveManager:SaveJSON(ConfigName)
     --// Toggles
     for Index, Toggle in Library.Toggles do
         if not Toggle.Type then continue end
-        if IgnoreIndexes[Index] then continue end
+        if IsIgnored(Index) then continue end
 
         local Parser = ElementParser[Toggle.Type]
         if not Parser then continue end
@@ -511,7 +521,7 @@ function SaveManager:SaveJSON(ConfigName)
     --// Options
     for Index, Option in Library.Options do
         if not Option.Type then continue end
-        if IgnoreIndexes[Index] then continue end
+        if IsIgnored(Index) then continue end
 
         local Parser = ElementParser[Option.Type]
         if not Parser then continue end
@@ -523,7 +533,7 @@ function SaveManager:SaveJSON(ConfigName)
     for TabIndex, Tab in Library.Tabs do
         if Tab.Groupboxes then
             for Index, Groupbox in Tab.Groupboxes do
-                if typeof(Index) ~= "string" or IgnoreIndexes[Index] then continue end
+                if typeof(Index) ~= "string" or IsIgnored(Index) then continue end
 
                 local Parser = ElementParser.Groupbox
                 if not Parser then continue end
@@ -534,7 +544,7 @@ function SaveManager:SaveJSON(ConfigName)
 
         if Tab.Tabboxes then
             for Index, Tabbox in Tab.Tabboxes do
-                if typeof(Index) ~= "string" or IgnoreIndexes[Index] then continue end
+                if typeof(Index) ~= "string" or IsIgnored(Index) then continue end
 
                 local Parser = ElementParser.Tabbox
                 if not Parser then continue end
@@ -644,7 +654,7 @@ function SaveManager:LoadJSON(Content: string)
     --// Elements
     for _, Option in Decoded.objects do
         if not Option.type then continue end
-        if IgnoreIndexes[Option.idx] then continue end
+        if IsIgnored(Option.idx) then continue end
 
         local Parser = ElementParser[Option.type]
         if not Parser then continue end
