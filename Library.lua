@@ -409,6 +409,9 @@ local Templates = {
         EnableSidebarResize = false,
         EnableCompacting = true,
         TabSorting = true, -- click and drag tabs in the sidebar to reorder them
+        SmoothDrag = true, -- the window eases towards the cursor while dragging
+        SmoothDragSpeed = 18, -- higher = snappier, lower = floatier
+        DragFromIconBar = true, -- only the icon / title area drags the window (false = whole top bar)
         DisableCompactingSnap = false,
         SidebarCompacted = false,
         MinContainerWidth = 256,
@@ -2351,11 +2354,59 @@ function Library:MakeDraggable(
     DragFrame: GuiObject,
     IgnoreToggled: boolean?,
     IsMainWindow: boolean?,
-    SnapConfig: { Enabled: boolean, Distance: number?, Margin: number?, AvoidCoreGui: boolean? }?
+    SnapConfig: { Enabled: boolean, Distance: number?, Margin: number?, AvoidCoreGui: boolean? }?,
+    SmoothConfig: { Enabled: boolean, Speed: number? }?
 )
     local StartPos
     local FramePos
     local Dragging = false
+
+    -- Smooth dragging: the cursor only sets a target, the window eases towards it every frame
+    local SmoothEnabled = SmoothConfig ~= nil and SmoothConfig.Enabled == true
+    local SmoothSpeed = SmoothConfig and tonumber(SmoothConfig.Speed) or 18
+    local TargetPos: UDim2? = nil
+    local SmoothConnection: RBXScriptConnection? = nil
+
+    local function SetWindowPosition(Position: UDim2)
+        if not SmoothEnabled then
+            UI.Position = Position
+            return
+        end
+        TargetPos = Position
+    end
+
+    if SmoothEnabled then
+        SmoothConnection = RunService.RenderStepped:Connect(function(DeltaTime)
+            if not TargetPos then
+                return
+            end
+            if not UI.Parent then
+                TargetPos = nil
+                return
+            end
+
+            local Current = UI.Position
+            local DeltaX = TargetPos.X.Offset - Current.X.Offset
+            local DeltaY = TargetPos.Y.Offset - Current.Y.Offset
+
+            -- Close enough and not being dragged anymore: land exactly on the target
+            if not Dragging and math.abs(DeltaX) < 0.25 and math.abs(DeltaY) < 0.25 then
+                UI.Position = TargetPos
+                TargetPos = nil
+                return
+            end
+
+            -- Frame-rate independent easing
+            local Alpha = 1 - math.exp(-SmoothSpeed * DeltaTime)
+            UI.Position = UDim2.new(
+                TargetPos.X.Scale,
+                Current.X.Offset + DeltaX * Alpha,
+                TargetPos.Y.Scale,
+                Current.Y.Offset + DeltaY * Alpha
+            )
+        end)
+        Library:GiveSignal(SmoothConnection)
+    end
     local Changed
     local InputBegan
     local InputChanged
@@ -2479,7 +2530,7 @@ function Library:MakeDraggable(
                 end
             end
 
-            UI.Position = UDim2.new(FramePos.X.Scale, NewX, FramePos.Y.Scale, NewY)
+            SetWindowPosition(UDim2.new(FramePos.X.Scale, NewX, FramePos.Y.Scale, NewY))
         end
     end)
 
@@ -2489,6 +2540,10 @@ function Library:MakeDraggable(
     UI.Destroying:Once(function()
         if InputChanged and InputChanged.Connected then
             InputChanged:Disconnect()
+        end
+
+        if SmoothConnection and SmoothConnection.Connected then
+            SmoothConnection:Disconnect()
         end
 
         if InputBegan and InputBegan.Connected then
@@ -11748,8 +11803,6 @@ function Library:CreateWindow(WindowInfo)
             Size = UDim2.new(1, 0, 0, 48),
             Parent = MainFrame,
         })
-        Library:MakeDraggable(MainFrame, TopBar, false, true, WindowSnapConfig)
-
         --// Title \\--
         TitleHolder = New("Frame", {
             BackgroundTransparency = 1,
@@ -11806,6 +11859,16 @@ function Library:CreateWindow(WindowInfo)
             WindowTitle.Size = UDim2.new(0, math.min(NaturalWidth, MaxWidth), 1, 0)
         end
         RefreshWindowTitleSize()
+
+        -- Drag the window from the icon / title area only (DragFromIconBar = false: the whole top bar)
+        Library:MakeDraggable(
+            MainFrame,
+            WindowInfo.DragFromIconBar == false and TopBar or TitleHolder,
+            false,
+            true,
+            WindowSnapConfig,
+            { Enabled = WindowInfo.SmoothDrag ~= false, Speed = WindowInfo.SmoothDragSpeed }
+        )
 
         --// Top Right Bar \\--
         RightWrapper = New("Frame", {
@@ -15121,6 +15184,7 @@ function Library:CreateWindow(WindowInfo)
             SavedBackground = nil,
             OwnsBackground = false,
             Decor = {},
+            Corners = {},
             BlurEffect = nil,
             ShimmerConnection = nil,
             VisibleConnection = nil,
@@ -15400,6 +15464,15 @@ function Library:CreateWindow(WindowInfo)
         end
 
         local function ClearGlassDecor()
+            -- Glass corners were registered so SetCornerRadius reaches them, unregister before destroying
+            for _, Corner in Glass.Corners do
+                local Index = table.find(Library.Corners, Corner)
+                if Index then
+                    table.remove(Library.Corners, Index)
+                end
+            end
+            table.clear(Glass.Corners)
+
             if Glass.ShimmerConnection then
                 Glass.ShimmerConnection:Disconnect()
                 Glass.ShimmerConnection = nil
@@ -15426,7 +15499,11 @@ function Library:CreateWindow(WindowInfo)
             Sheen.Size = UDim2.fromScale(1, 1)
             Sheen.ZIndex = 0
             Sheen.Parent = MainFrame
-            Instance.new("UICorner", Sheen).CornerRadius = Radius
+            local SheenCorner = Instance.new("UICorner")
+            SheenCorner.CornerRadius = Radius
+            SheenCorner.Parent = Sheen
+            table.insert(Library.Corners, SheenCorner)
+            table.insert(Glass.Corners, SheenCorner)
 
             local SheenGradient = Instance.new("UIGradient")
             SheenGradient.Rotation = 90
@@ -15447,7 +15524,11 @@ function Library:CreateWindow(WindowInfo)
             Shimmer.Size = UDim2.fromScale(1, 1)
             Shimmer.ZIndex = 0
             Shimmer.Parent = MainFrame
-            Instance.new("UICorner", Shimmer).CornerRadius = Radius
+            local ShimmerCorner = Instance.new("UICorner")
+            ShimmerCorner.CornerRadius = Radius
+            ShimmerCorner.Parent = Shimmer
+            table.insert(Library.Corners, ShimmerCorner)
+            table.insert(Glass.Corners, ShimmerCorner)
 
             local ShimmerGradient = Instance.new("UIGradient")
             ShimmerGradient.Rotation = 28
