@@ -16737,9 +16737,27 @@ function Library:CreateWindow(WindowInfo)
             Container = nil,
             Frames = {},
             Strokes = {},
-            Radius = nil,
+            Radius = nil, -- corner radius of the window as drawn on screen (pixels)
+            Scale = 1, -- UIScale of the window
             Connection = nil,
         }
+
+        -- The halo has to match the window as it is drawn: its real UICorner times its UIScale
+        local function GetGlowMetrics(): (number, number)
+            local Scale = 1
+            local WindowScale = MainFrame:FindFirstChildOfClass("UIScale")
+            if WindowScale then
+                Scale = WindowScale.Scale
+            end
+
+            local Radius = WindowInfo.CornerRadius
+            local WindowCorner = MainFrame:FindFirstChildOfClass("UICorner")
+            if WindowCorner then
+                Radius = WindowCorner.CornerRadius.Offset
+            end
+
+            return Radius * Scale, Scale
+        end
 
         local function DestroyGlow()
             if GlowState.Connection then
@@ -16764,8 +16782,8 @@ function Library:CreateWindow(WindowInfo)
             table.clear(GlowState.Frames)
             table.clear(GlowState.Strokes)
 
-            GlowState.Radius = WindowInfo.CornerRadius
-            local Step = GlowState.Size / GlowState.Layers
+            -- GlowState.Radius / Scale were measured from the real window in GetGlowMetrics (pixels on screen)
+            local Step = (GlowState.Size * GlowState.Scale) / GlowState.Layers
             for Index = 1, GlowState.Layers do
                 local Inner = Step * (Index - 1) -- where this ring starts, measured from the window edge
 
@@ -16810,7 +16828,14 @@ function Library:CreateWindow(WindowInfo)
             Container.Position = UDim2.fromOffset(MainFrame.AbsolutePosition.X, MainFrame.AbsolutePosition.Y)
             Container.Size = UDim2.fromOffset(MainFrame.AbsoluteSize.X, MainFrame.AbsoluteSize.Y)
 
-            if GlowState.Radius ~= WindowInfo.CornerRadius then
+            local Radius, Scale = GetGlowMetrics()
+            if
+                GlowState.Radius == nil
+                or math.abs(GlowState.Radius - Radius) > 0.01
+                or math.abs(GlowState.Scale - Scale) > 0.001
+            then
+                GlowState.Radius = Radius
+                GlowState.Scale = Scale
                 BuildGlowLayers()
             end
 
@@ -16852,6 +16877,7 @@ function Library:CreateWindow(WindowInfo)
                 Container.Parent = MainFrame.Parent
                 GlowState.Container = Container
 
+                GlowState.Radius, GlowState.Scale = GetGlowMetrics()
                 BuildGlowLayers()
                 GlowState.Connection = RunService.RenderStepped:Connect(UpdateGlow)
                 Library:GiveSignal(GlowState.Connection)
