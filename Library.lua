@@ -410,7 +410,7 @@ local Templates = {
         EnableCompacting = true,
         TabSorting = true, -- click and drag tabs in the sidebar to reorder them
         SmoothDrag = true, -- the window eases towards the cursor while dragging
-        SmoothDragSpeed = 18, -- higher = snappier, lower = floatier
+        SmoothDragSpeed = 28, -- higher = snappier, lower = floatier
         DragFromIconBar = true, -- only the icon / title area drags the window (false = whole top bar)
         DisableCompactingSnap = false,
         SidebarCompacted = false,
@@ -2828,8 +2828,10 @@ function Library:MakeDraggable(
                 return
             end
 
-            -- Frame-rate independent easing
-            local Alpha = 1 - math.exp(-SmoothSpeed * DeltaTime)
+            -- Frame-rate independent easing. Once the mouse is released the window settles 4x faster,
+            -- so it never keeps gliding on its own after you let go
+            local Speed = Dragging and SmoothSpeed or SmoothSpeed * 4
+            local Alpha = 1 - math.exp(-Speed * DeltaTime)
             UI.Position = UDim2.new(
                 TargetPos.X.Scale,
                 Current.X.Offset + DeltaX * Alpha,
@@ -2904,6 +2906,12 @@ function Library:MakeDraggable(
 
             Dragging = false
             HideSnapGuides()
+
+            -- Released: finish the move right away if it is already almost there
+            if TargetPos and math.abs(TargetPos.X.Offset - UI.Position.X.Offset) < 40 and math.abs(TargetPos.Y.Offset - UI.Position.Y.Offset) < 40 then
+                UI.Position = TargetPos
+                TargetPos = nil
+            end
 
             if Changed and Changed.Connected then
                 Changed:Disconnect()
