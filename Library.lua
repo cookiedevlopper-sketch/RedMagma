@@ -13021,6 +13021,7 @@ function Library:CreateWindow(WindowInfo)
 
         if MoveIcon then
             local MoveIconImage = New("ImageLabel", {
+                Active = true, -- so the icon receives the mouse and can be used as a drag handle
                 AnchorPoint = Vector2.new(1, 0.5),
                 ImageColor3 = "OutlineColor",
                 Position = UDim2.new(1, -10, 0.5, 0),
@@ -13029,6 +13030,19 @@ function Library:CreateWindow(WindowInfo)
                 Parent = TopBar,
             })
             Library:ApplyLucideIcon(MoveIconImage, MoveIcon)
+
+            -- The move icon drags the window too (same smooth drag as the icon / title area).
+            -- Not needed when the whole top bar already drags (DragFromIconBar = false).
+            if WindowInfo.DragFromIconBar ~= false then
+                Library:MakeDraggable(
+                    MainFrame,
+                    MoveIconImage,
+                    false,
+                    true,
+                    WindowSnapConfig,
+                    { Enabled = WindowInfo.SmoothDrag ~= false, Speed = WindowInfo.SmoothDragSpeed }
+                )
+            end
         end
 
         --// Notification History (bell button next to the search bar) \\--
