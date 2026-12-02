@@ -13724,7 +13724,8 @@ function Library:CreateWindow(WindowInfo)
     end
 
     function Window:GetSidebarWidth()
-        return Tabs.Size.X.Offset
+        -- The divider always has the real width. Tabs.Size can not be used: a detached Tabs panel has its own size
+        return DividerLine.Position.X.Offset
     end
 
     function Window:SetSidebarWidth(Width)
@@ -13814,6 +13815,15 @@ function Library:CreateWindow(WindowInfo)
             })
             New("UICorner", {
                 CornerRadius = UDim.new(0, TabButtonsStyle.CornerRadius),
+                Parent = TabButton,
+            })
+            -- thin outline on the selected tab so its dark background never blends into the page next to it
+            New("UIStroke", {
+                Name = "TabSelectedStroke",
+                ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+                Color = "OutlineColor",
+                Thickness = 1,
+                Transparency = 1,
                 Parent = TabButton,
             })
 
@@ -15045,6 +15055,14 @@ function Library:CreateWindow(WindowInfo)
             TweenService:Create(TabButton, Library.TweenInfo, {
                 BackgroundTransparency = 0,
             }):Play()
+            do
+                local SelectedStroke = TabButton:FindFirstChild("TabSelectedStroke")
+                if SelectedStroke then
+                    TweenService:Create(SelectedStroke, Library.TweenInfo, {
+                        Transparency = 0.2,
+                    }):Play()
+                end
+            end
             if TabIndicator then
                 TweenService:Create(TabIndicator, Library.TweenInfo, {
                     BackgroundTransparency = 0,
@@ -15077,6 +15095,14 @@ function Library:CreateWindow(WindowInfo)
             TweenService:Create(TabButton, Library.TweenInfo, {
                 BackgroundTransparency = 1,
             }):Play()
+            do
+                local SelectedStroke = TabButton:FindFirstChild("TabSelectedStroke")
+                if SelectedStroke then
+                    TweenService:Create(SelectedStroke, Library.TweenInfo, {
+                        Transparency = 1,
+                    }):Play()
+                end
+            end
 
             if TabIndicator then
                 TweenService:Create(TabIndicator, Library.TweenInfo, {
@@ -15253,6 +15279,15 @@ function Library:CreateWindow(WindowInfo)
             })
             New("UICorner", {
                 CornerRadius = UDim.new(0, TabButtonsStyle.CornerRadius),
+                Parent = TabButton,
+            })
+            -- thin outline on the selected tab so its dark background never blends into the page next to it
+            New("UIStroke", {
+                Name = "TabSelectedStroke",
+                ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+                Color = "OutlineColor",
+                Thickness = 1,
+                Transparency = 1,
                 Parent = TabButton,
             })
 
@@ -15504,6 +15539,14 @@ function Library:CreateWindow(WindowInfo)
             TweenService:Create(TabButton, Library.TweenInfo, {
                 BackgroundTransparency = 0,
             }):Play()
+            do
+                local SelectedStroke = TabButton:FindFirstChild("TabSelectedStroke")
+                if SelectedStroke then
+                    TweenService:Create(SelectedStroke, Library.TweenInfo, {
+                        Transparency = 0.2,
+                    }):Play()
+                end
+            end
 
             if TabIndicator then
                 TweenService:Create(TabIndicator, Library.TweenInfo, {
@@ -15540,6 +15583,14 @@ function Library:CreateWindow(WindowInfo)
             TweenService:Create(TabButton, Library.TweenInfo, {
                 BackgroundTransparency = 1,
             }):Play()
+            do
+                local SelectedStroke = TabButton:FindFirstChild("TabSelectedStroke")
+                if SelectedStroke then
+                    TweenService:Create(SelectedStroke, Library.TweenInfo, {
+                        Transparency = 1,
+                    }):Play()
+                end
+            end
 
             if TabIndicator then
                 TweenService:Create(TabIndicator, Library.TweenInfo, {
@@ -17444,6 +17495,11 @@ function Library:CreateWindow(WindowInfo)
                     State.Float:Destroy()
                 end
                 DetachedSections[Name] = nil
+
+                -- Back in its slot: sizes, compact mode and tab buttons are recomputed from the real sidebar width
+                if Name == "Title" or Name == "Tabs" then
+                    Window:SetSidebarWidth(Width)
+                end
             end
 
             RefreshSectionDragHandles()
