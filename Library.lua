@@ -19782,16 +19782,6 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
     end
     -- The seat is on the Overview / Account header inside the Home dashboard.
     local function overviewSeatPoint()
-        -- CreateWindow is called before the actual Home groupbox exists.
-        -- Its real header is published by AddGroupbox when Overview is created.
-        local OverviewHeader = Library.MascotOverviewHeader
-        if not OverviewHeader or not OverviewHeader.Parent then return nil end
-        local size = OverviewHeader.AbsoluteSize
-        if size.X < 4 or size.Y < 2 then return nil end
-        local corner = OverviewHeader.AbsolutePosition
-        local point = Vector2.new(corner.X + size.X * 0.90, corner.Y)
-            -- The seat is on the Overview / Account header inside the Home dashboard.
-    local function overviewSeatPoint()
         local OverviewHeader = Library.MascotOverviewHeader
         if not OverviewHeader or not OverviewHeader.Parent then return nil end
         local size = OverviewHeader.AbsoluteSize
@@ -19812,9 +19802,8 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         if node == ScreenGui and InRect(point, Rect(ScreenGui), 0) then return point end
         return nil
     end
-        if node == ScreenGui and InRect(point, Rect(ScreenGui), 0) then return point end
-        return nil
-    end
+
+    Library._overviewSeatPoint = overviewSeatPoint
     local function sitOnOverview(RY)
         local P = overviewSeatPoint()
         if not P then return false end
