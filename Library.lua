@@ -19671,6 +19671,8 @@ Library.MascotStartupReady = false
 Library.MascotLayoutPending = 0
 Library.MascotWindowDragging = false
 Library.MascotWatchWindowGesture = nil 
+Library.MascotCustomUser = nil -- string username or nil
+Library.MascotRebuildRequested = false
 
 
 -- A local-only 3D avatar pet. Its simulation uses GUI pixels, never world physics.
@@ -19747,13 +19749,13 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         S.Rise = nil
         S.Down = true
         S.Impact = ClampV(S.Impact + Impulse, 2200)
-        for _, E in ipairs(Joints) do
+                for _, E in ipairs(Joints) do
             local Side = E.Name:find("left",1,true) and -1 or 1
             local Weight = E.Weight or 1
-            local Kick = math.clamp(Impulse.Magnitude/125,0,14)*Weight
-            E.WX = math.clamp((E.WX or 0) - Impulse.Y/105*Weight + Kick*E.Phase*0.24,-20,20)
-            E.WZ = math.clamp((E.WZ or 0) + Impulse.X/85*Weight + Kick*Side*0.30,-20,20)
-            E.WY = math.clamp((E.WY or 0) + Kick*E.Phase*0.45,-15,15)
+            local Kick = math.clamp(Impulse.Magnitude/85,0,20)*Weight
+            E.WX = math.clamp((E.WX or 0) - Impulse.Y/75*Weight + Kick*E.Phase*0.38,-28,28)
+            E.WZ = math.clamp((E.WZ or 0) + Impulse.X/60*Weight + Kick*Side*0.48,-28,28)
+            E.WY = math.clamp((E.WY or 0) + Kick*E.Phase*0.65,-22,22)
         end
     end
     local function OnImpact(Before, After)
@@ -19843,9 +19845,27 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
     local function Rebuild(Character)
         S.Generation = S.Generation + 1
         local Version = S.Generation
+
         task.spawn(function()
             local Model
-            if Character then
+            local TargetUserId = Player.UserId
+
+            if Library.MascotCustomUser and Library.MascotCustomUser ~= "" then
+                local ok, uid = pcall(function()
+                    local u = Players:GetUserIdFromNameAsync(Library.MascotCustomUser)
+                    return u
+                end)
+                if ok and type(uid) == "number" then
+                    TargetUserId = uid
+                else
+                    warn("[Mascot] Could not find Roblox user:", Library.MascotCustomUser)
+                    TargetUserId = Player.UserId
+                end
+            end
+
+            local usingCustom = (TargetUserId ~= Player.UserId)
+
+            if not usingCustom and Character then
                 Character:WaitForChild("Humanoid", 5)
                 Character:WaitForChild("HumanoidRootPart", 5)
                 local Was = Character.Archivable
@@ -19858,7 +19878,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
             end
             if Model and not (Model:FindFirstChild("HumanoidRootPart") or Model.PrimaryPart) then Model:Destroy(); Model=nil end
             if not Model then
-                local OK, Copy = pcall(function() return Players:CreateHumanoidModelFromUserId(Player.UserId) end)
+                local OK, Copy = pcall(function() return Players:CreateHumanoidModelFromUserId(TargetUserId) end)
                 if OK then Model = Copy end
             end
             if not Model then return end
@@ -20010,7 +20030,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         S.Inside = InRect(S.Position, Rect(Content), 0)
         S.Velocity = Throw and ClampV(velocity,1800) or Vector2.zero
         local Scale=math.clamp(Library.DPIScale or 1,0.65,1.55)
-        local Size=math.floor(102*Scale+0.5)
+        local Size=math.floor(204*Scale+0.5)
         local RX,RY=radii(Size)
         if Throw and S.Velocity.Magnitude < 180 then
             local point = overviewSeatPoint()
@@ -20027,9 +20047,9 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         if Throw and os.clock() - S.PressTime < 0.19 and S.Velocity.Magnitude < 60 then
             S.Velocity = Vector2.new(0, -330)
         end
-        S.Spin = math.clamp(S.Velocity.X/125, -10, 10)
+        S.Spin = math.clamp(S.Velocity.X/85, -15, 15)
         S.Ground = false
-        if Throw then Knock(S.Velocity*0.48,0.55) end
+        if Throw then Knock(S.Velocity*0.72, 0.9) end
     end
     Library:GiveSignal(Pet.InputBegan:Connect(Begin))
     Library:GiveSignal(UserInputService.InputChanged:Connect(function(Input)
@@ -20134,7 +20154,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
     local function Pose(Dt)
         local Resting = S.Ground and not S.Grab and (S.Perch ~= nil or math.abs(S.Velocity.X-S.GroundVX)<55)
         S.Still = Resting and S.Still+Dt or 0
-        S.Ragdoll = math.max(0,S.Ragdoll-Dt*(Resting and 2.4 or 0.7))
+        S.Ragdoll = math.max(0,S.Ragdoll-Dt*(Resting and 1.1 or 0.4))
         local Lying = S.Down and Resting and S.Still>0.12
         if Lying and not S.Rise and S.Still >= REST_SECONDS then
             S.Rise = {Time=0, Unsupported=0, Angle=math.atan2(math.sin(S.Angle), math.cos(S.Angle)), Blend=S.DownBlend}
@@ -20213,18 +20233,17 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
                 elseif N:find("hip",1,true) then X=X+0.38*push
                 elseif N:find("waist",1,true) then X=X+0.22*push end
             end
-            local Stiffness=S.Rise and 170 or ((Lying and S.Down) and 19 or (Limp and 14 or 105))
-            local Damping=S.Rise and 21 or ((Lying and S.Down) and 9 or (Limp and 3.4 or 19))
+            local Stiffness=S.Rise and 170 or ((Lying and S.Down) and 11 or (Limp and 5 or 105))
+            local Damping=S.Rise and 21 or ((Lying and S.Down) and 5.5 or (Limp and 2.0 or 19))
             local FX,FY,FZ=0,0,0
             if Limp and not Lying then
-                -- Separate inertia and angular limits for each limb, no looping swing animation.
-                FX=math.clamp(-Accel.Y/165+S.Spin*1.5*Entry.Phase,-45,45)*Weight
-                FZ=math.clamp(Accel.X/135-S.Spin*4.0,-55,55)*Weight
-                FY=math.clamp(Accel.X/380*Entry.Phase,-20,20)*Weight
-                X=X+math.sin(S.Angle)*Side*0.17*Weight
-                Z=Z+math.sin(S.Angle)*0.40*Weight
+                FX=math.clamp(-Accel.Y/95+S.Spin*2.8*Entry.Phase,-80,80)*Weight
+                FZ=math.clamp(Accel.X/75-S.Spin*6.5,-95,95)*Weight
+                FY=math.clamp(Accel.X/220*Entry.Phase,-35,35)*Weight
+                X=X+math.sin(S.Angle)*Side*0.24*Weight
+                Z=Z+math.sin(S.Angle)*0.55*Weight
             end
-            local Limit=(Weight<0.6 and 0.55 or 1.9)
+            local Limit=(Weight<0.6 and 0.95 or 2.45)
             if S.SnapPose then Entry.X,Entry.Y,Entry.Z=X,Y,Z; Entry.WX,Entry.WY,Entry.WZ=0,0,0 end
             -- The hips and knees need a wider range than neck/waist for a seated pose.
             for I=1,Steps do
@@ -20248,13 +20267,17 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
     end
     Library:GiveSignal(RunService.RenderStepped:Connect(function(FrameDt)
         if not Pet.Parent or Library.Unloaded then return end
+        if Library.MascotRebuildRequested then
+            Library.MascotRebuildRequested = false
+            Rebuild(Player.Character)
+        end
         if not Main.Visible or Library.Toggled == false or not S.Ready then
             if not S.Initialized then S.StartupPoint,S.StartupMain,S.StartupStable=nil,nil,0 end
             Gesture=nil; Pet.Visible=false; S.Prev=nil; Release(nil,false); return
         end
         local D=math.clamp(FrameDt,1/360,0.12)
         local Scale=math.clamp(Library.DPIScale or 1,0.65,1.55)
-        local Size=math.floor(102*Scale+0.5)
+                local Size=math.floor(204*Scale+0.5)
         local RX,RY=radii(Size)
         local RootPos,RootSize=ScreenGui.AbsolutePosition,ScreenGui.AbsoluteSize
         local Screen={L=RootPos.X,T=RootPos.Y,R=RootPos.X+RootSize.X,B=RootPos.Y+RootSize.Y}
@@ -20460,7 +20483,6 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         Pet.Visible=true
     end))
 end
-
 function Library:InitMascot(Window, OverviewGroupbox)
     assert(Window and Window.MainFrame, "InitMascot: Window.MainFrame missing")
     assert(Library.WindowContainer, "InitMascot: Library.WindowContainer missing")
@@ -20482,5 +20504,15 @@ function Library:InitMascot(Window, OverviewGroupbox)
         Window.Tabs or Window.TabRail
     )
 end
+
+function Library:SetMascotUser(Username)
+    if not Username or Username == "" then
+        Library.MascotCustomUser = nil
+    else
+        Library.MascotCustomUser = tostring(Username)
+    end
+    Library.MascotRebuildRequested = true
+end
+
 getgenv().Library = Library
 return Library
