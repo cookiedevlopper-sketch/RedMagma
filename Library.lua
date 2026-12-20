@@ -19906,7 +19906,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
                         or N:find("ml_cam", 1, true) then
                         D.Transparency = 1
                     end
-                                elseif D:IsA("Motor6D") then
+                elseif D:IsA("Motor6D") then
                     local p0n = D.Part0 and D.Part0.Name:lower() or ""
                     local p1n = D.Part1 and D.Part1.Name:lower() or ""
                     local isHelper = p0n:find("ragdoll", 1, true) or p1n:find("ragdoll", 1, true)
@@ -19918,8 +19918,8 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
                         local N = D.Name:lower():gsub("%s+", "")
                         local W = (N:find("root") or N:find("waist")) and 0.30
                             or (N:find("neck") and 0.50)
-                            or (N:find("upper") and 0.8)
-                            or (N:find("lower") and 0.9)
+                            or (N:find("upper") and 0.85)
+                            or (N:find("lower") and 0.95)
                             or 1
                         local I = #NewJoints+1
                         NewJoints[I] = {Joint=D, Base=D.C0, Base1=D.C1, Name=N, Weight=W, Phase=math.sin(I*2.39996),
@@ -20211,63 +20211,72 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         S.Facing = S.Facing+(TargetFacing-S.Facing)*(1-math.exp(-7*Dt))
         local Steps=math.max(1,math.ceil(Dt*180))
         local Step=Dt/Steps
-         for _, Entry in ipairs(Joints) do
+                 for _, Entry in ipairs(Joints) do
             local N=Entry.Name
             local X,Y,Z=0,0,0
             local Side=N:find("left",1,true) and -1 or 1
 
-            -- R6 names
-            if N:find("shoulder",1,true) then X=Bend*0.16; Z=Side*(0.08+Bend*0.03)
-            elseif N:find("elbow",1,true) then X=-0.12-Bend*0.14
-            elseif N:find("hip",1,true) then X=Bend*1.30; Z=Side*Bend*0.07
-            elseif N:find("knee",1,true) then X=-Bend*1.22
-            elseif N:find("ankle",1,true) then X=Bend*0.10
-            elseif N:find("neck",1,true) then X=0.04*math.sin(S.Clock*2); Z=-Speed*0.10
-            elseif N:find("waist",1,true) then X=Bend*0.10; Z=Speed*0.10
-            -- R15 names (only if not matched by above)
-            elseif N:find("leftupperarm",1,true) or N:find("rightupperarm",1,true) then X=Bend*0.16; Z=Side*(0.08+Bend*0.03)
-            elseif N:find("leftlowerarm",1,true) or N:find("rightlowerarm",1,true) then X=-0.12-Bend*0.14
-            elseif N:find("lefthand",1,true) or N:find("righthand",1,true) then X=0
-            elseif N:find("leftupperleg",1,true) or N:find("rightupperleg",1,true) then X=Bend*1.30; Z=Side*Bend*0.07
-            elseif N:find("leftlowerleg",1,true) or N:find("rightlowerleg",1,true) then X=-Bend*1.22
-            elseif N:find("leftfoot",1,true) or N:find("rightfoot",1,true) then X=Bend*0.10
-            end
+            local isShoulder = N:find("shoulder",1,true) or N:find("upperarm",1,true)
+            local isElbow    = N:find("elbow",1,true)    or N:find("lowerarm",1,true)
+            local isHand     = N:find("hand",1,true)
+            local isHip      = N:find("hip",1,true)      or N:find("upperleg",1,true)
+            local isKnee     = N:find("knee",1,true)     or N:find("lowerleg",1,true)
+            local isFoot     = N:find("ankle",1,true)    or N:find("foot",1,true)
+            local isNeck     = N:find("neck",1,true)
+            local isWaist    = N:find("waist",1,true)    or N:find("root",1,true)
+
+            -- Base poses
+            if isShoulder then X=Bend*0.16; Z=Side*(0.08+Bend*0.03)
+            elseif isElbow then X=-0.12-Bend*0.14
+            elseif isHip then X=Bend*1.30; Z=Side*Bend*0.07
+            elseif isKnee then X=-Bend*1.22
+            elseif isFoot then X=Bend*0.10
+            elseif isNeck then X=0.04*math.sin(S.Clock*2); Z=-Speed*0.10
+            elseif isWaist then X=Bend*0.10; Z=Speed*0.10 end
 
             local Weight=Entry.Weight or 1
 
             if Lying or S.Rise then
                 local StandX, StandY, StandZ = X, Y, Z
-                if N:find("shoulder",1,true) or N:find("upperarm",1,true) then X=0.24+Entry.Phase*0.45; Z=Side*(0.33+0.17*Entry.Phase)
-                elseif N:find("elbow",1,true) or N:find("lowerarm",1,true) then X=-0.32-0.22*Entry.Phase
-                elseif N:find("hip",1,true) or N:find("upperleg",1,true) then X=0.25+Entry.Phase*0.28; Z=Side*0.14
-                elseif N:find("knee",1,true) or N:find("lowerleg",1,true) then X=-0.28-0.2*Entry.Phase
-                elseif N:find("neck",1,true) then X=0.08; Z=0.16*S.DownSide
-                elseif N:find("waist",1,true) then Z=-0.10*S.DownSide end
+                if isShoulder then X=0.24+Entry.Phase*0.45; Z=Side*(0.33+0.17*Entry.Phase)
+                elseif isElbow then X=-0.32-0.22*Entry.Phase
+                elseif isHip then X=0.25+Entry.Phase*0.28; Z=Side*0.14
+                elseif isKnee then X=-0.28-0.2*Entry.Phase
+                elseif isNeck then X=0.08; Z=0.16*S.DownSide
+                elseif isWaist then Z=-0.10*S.DownSide end
                 local Blend=S.DownBlend
                 X,Y,Z=StandX+(X-StandX)*Blend, StandY+(Y-StandY)*Blend, StandZ+(Z-StandZ)*Blend
             end
 
             if S.Rise then
                 local push=math.sin(math.pi*math.min(1,S.Rise.Time/RISE_SECONDS))
-                if (N:find("shoulder",1,true) or N:find("upperarm",1,true)) and Side==S.DownSide then
+                if isShoulder and Side==S.DownSide then
                     X=X-0.6*push; Z=Z+Side*0.36*push
-                elseif N:find("knee",1,true) or N:find("lowerleg",1,true) then X=X-(Side==S.DownSide and 0.70 or 0.32)*push
-                elseif N:find("hip",1,true) or N:find("upperleg",1,true) then X=X+0.38*push
-                elseif N:find("waist",1,true) then X=X+0.22*push end
+                elseif isKnee then X=X-(Side==S.DownSide and 0.70 or 0.32)*push
+                elseif isHip then X=X+0.38*push
+                elseif isWaist then X=X+0.22*push end
             end
+
             local Stiffness=S.Rise and 170 or ((Lying and S.Down) and 11 or (Limp and 5 or 105))
             local Damping=S.Rise and 21 or ((Lying and S.Down) and 5.5 or (Limp and 2.0 or 19))
             local FX,FY,FZ=0,0,0
-                if Limp and not Lying then
-                FX=math.clamp(-Accel.Y/95+S.Spin*2.8*Entry.Phase,-80,80)*Weight
+
+            if Limp and not Lying then
+                local phase = Entry.Phase
+                FX=math.clamp(-Accel.Y/95+S.Spin*2.8*phase,-80,80)*Weight
                 FZ=math.clamp(Accel.X/75-S.Spin*6.5,-95,95)*Weight
-                FY=math.clamp(Accel.X/220*Entry.Phase,-35,35)*Weight
+                FY=math.clamp(Accel.X/220*phase,-35,35)*Weight
                 X=X+math.sin(S.Angle)*Side*0.24*Weight
                 Z=Z+math.sin(S.Angle)*0.55*Weight
             end
+
             local Limit=(Weight<0.6 and 0.95 or 2.45)
+            -- Keep R15 elbows/knees from folding through the body
+            if isElbow or isKnee then Limit = Limit * 0.85 end
+            if isWaist or isNeck then Limit = Limit * 0.65 end
+
             if S.SnapPose then Entry.X,Entry.Y,Entry.Z=X,Y,Z; Entry.WX,Entry.WY,Entry.WZ=0,0,0 end
-            -- The hips and knees need a wider range than neck/waist for a seated pose.
+
             for I=1,Steps do
                 local function Axis(A,V,T,F,Max)
                     V=math.clamp(V+((T-A)*Stiffness+F-V*Damping)*Step,-22,22)
@@ -20279,8 +20288,10 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
                 Entry.Y,Entry.WY=Axis(Entry.Y,Entry.WY,Y,FY,Limit*0.65)
                 Entry.Z,Entry.WZ=Axis(Entry.Z,Entry.WZ,Z,FZ,Limit*0.85)
             end
+
             if Entry.Joint.Parent then
-                Entry.Joint.C0=CFrame.new(Entry.Base.Position)*CFrame.Angles(Entry.X,Entry.Y,Entry.Z)*Entry.Base.Rotation
+                -- Apply relative to original C0, keeping R15/R6 pivot offsets intact
+                Entry.Joint.C0 = Entry.Base * CFrame.Angles(Entry.X, Entry.Y, Entry.Z)
             end
         end
         S.SnapPose=false
