@@ -19726,7 +19726,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         local function ConvertToR6(Model, UserId)
         if not Model then return end
 
-        -- If it's already a clean standard R6 (has Torso, no UpperTorso, and no RagdollLimbPart/CamPart junk), leave it
+        -- Check if model is already standard R6 without game junk
         local hasR15 = Model:FindFirstChild("UpperTorso") ~= nil or Model:FindFirstChild("LowerTorso") ~= nil
         local hasCustomJunk = false
         for _, d in ipairs(Model:GetDescendants()) do
@@ -19737,119 +19737,34 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
             end
         end
         if not hasR15 and not hasCustomJunk then
-            -- already clean R6
-            return
+            return -- already fine R6
         end
 
+        -- Ask Roblox for a proper R6 model using their real description
+        local success, R6Model = pcall(function()
+            local desc = Players:GetHumanoidDescriptionFromUserId(UserId)
+            return Players:CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R6)
+        end)
+
+        if not success or not R6Model then
+            return -- fall back to whatever we had
+        end
+
+        -- Swap contents: destroy old parts, move R6 parts into Model
         local Humanoid = Model:FindFirstChildOfClass("Humanoid")
 
-        -- Nuke everything under the model except the Humanoid
         for _, d in ipairs(Model:GetDescendants()) do
             if d ~= Humanoid then
                 d:Destroy()
             end
         end
+        if Humanoid then Humanoid:Destroy() end
 
-        -- Pull description for colors / clothes / face
-        local desc
-        pcall(function()
-            desc = Players:GetHumanoidDescriptionFromUserId(UserId)
-        end)
-
-        local function col(c, fallback)
-            if typeof(c) == "Color3" and (c.R + c.G + c.B) > 0.01 then
-                return c
-            end
-            return fallback
+        for _, d in ipairs(R6Model:GetChildren()) do
+            d.Parent = Model
         end
 
-        local skin = Color3.fromRGB(234, 184, 146)
-        local colors = {
-            Head = col(desc and desc.HeadColor, skin),
-            Torso = col(desc and desc.TorsoColor, skin),
-            LeftArm = col(desc and desc.LeftArmColor, skin),
-            RightArm = col(desc and desc.RightArmColor, skin),
-            LeftLeg = col(desc and desc.LeftLegColor, skin),
-            RightLeg = col(desc and desc.RightLegColor, skin),
-        }
-
-        local function makePart(name, size, cf, color, transparency)
-            local p = Instance.new("Part")
-            p.Name = name
-            p.Size = size
-            p.CFrame = cf
-            p.Color = color
-            p.Transparency = transparency or 0
-            p.Anchored = false
-            p.CanCollide = false
-            p.CanTouch = false
-            p.CanQuery = false
-            p.Material = Enum.Material.SmoothPlastic
-            p.TopSurface = Enum.SurfaceType.Smooth
-            p.BottomSurface = Enum.SurfaceType.Smooth
-            p.Parent = Model
-            return p
-        end
-
-        local root = makePart("HumanoidRootPart", Vector3.new(2, 2, 1), CFrame.new(0, 3, 0), colors.Torso, 1)
-        local torso = makePart("Torso", Vector3.new(2, 2, 1), CFrame.new(0, 3, 0), colors.Torso, 0)
-        local head = makePart("Head", Vector3.new(2, 1, 1), CFrame.new(0, 4.5, 0), colors.Head, 0)
-        local leftArm = makePart("Left Arm", Vector3.new(1, 2, 1), CFrame.new(-1.5, 3, 0), colors.LeftArm, 0)
-        local rightArm = makePart("Right Arm", Vector3.new(1, 2, 1), CFrame.new(1.5, 3, 0), colors.RightArm, 0)
-        local leftLeg = makePart("Left Leg", Vector3.new(1, 2, 1), CFrame.new(-0.5, 1, 0), colors.LeftLeg, 0)
-        local rightLeg = makePart("Right Leg", Vector3.new(1, 2, 1), CFrame.new(0.5, 1, 0), colors.RightLeg, 0)
-
-        local headMesh = Instance.new("SpecialMesh")
-        headMesh.MeshType = Enum.MeshType.Head
-        headMesh.Scale = Vector3.new(1.25, 1.25, 1.25)
-        headMesh.Parent = head
-
-        local function makeMotor(name, part0, part1, c0)
-            local m = Instance.new("Motor6D")
-            m.Name = name
-            m.Part0 = part0
-            m.Part1 = part1
-            m.C0 = c0
-            m.C1 = CFrame.new()
-            m.Parent = part0
-            return m
-        end
-
-        makeMotor("RootJoint", root, torso, CFrame.new(0, 0, 0))
-        makeMotor("Neck", torso, head, CFrame.new(0, 1, 0))
-        makeMotor("Left Shoulder", torso, leftArm, CFrame.new(-1, 0.5, 0))
-        makeMotor("Right Shoulder", torso, rightArm, CFrame.new(1, 0.5, 0))
-        makeMotor("Left Hip", torso, leftLeg, CFrame.new(-0.5, -1, 0))
-        makeMotor("Right Hip", torso, rightLeg, CFrame.new(0.5, -1, 0))
-
-        local face = Instance.new("Decal")
-        face.Name = "Face"
-        face.Texture = "rbxasset://textures/face.png"
-        face.Face = Enum.NormalId.Front
-        face.Parent = head
-
-        if not Humanoid then
-            Humanoid = Instance.new("Humanoid")
-            Humanoid.Parent = Model
-        end
-        Humanoid.RigType = Enum.HumanoidRigType.R6
-
-        pcall(function()
-            if desc then
-                if desc.Shirt and desc.Shirt > 0 then
-                    local s = Instance.new("Shirt")
-                    s.ShirtTemplate = "rbxassetid://" .. desc.Shirt
-                    s.Parent = torso
-                end
-                if desc.Pants and desc.Pants > 0 then
-                    local p = Instance.new("Pants")
-                    p.PantsTemplate = "rbxassetid://" .. desc.Pants
-                    p.Parent = torso
-                end
-            end
-        end)
-
-        Model.PrimaryPart = root
+        Model.PrimaryPart = Model:FindFirstChild("HumanoidRootPart")
     end
     local function ClampV(V, Max)
         return V.Magnitude > Max and V.Unit * Max or V
@@ -20004,14 +19919,13 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
                 if OK then Model = Copy end
             end
             if Model and not (Model:FindFirstChild("HumanoidRootPart") or Model.PrimaryPart) then Model:Destroy(); Model=nil end
-                            if not Model then
+                             if not Model then
                 local OK, Copy = pcall(function() return Players:CreateHumanoidModelFromUserId(TargetUserId) end)
                 if OK then Model = Copy end
             end
             if not Model then return end
             if Version ~= S.Generation or Library.Unloaded or not Pet.Parent then Model:Destroy(); return end
 
-            -- Rebuild custom/R15 rigs into clean R6
             pcall(ConvertToR6, Model, TargetUserId)
             if Version ~= S.Generation or Library.Unloaded or not Pet.Parent then Model:Destroy(); return end
             for _, D in ipairs(Model:GetDescendants()) do
