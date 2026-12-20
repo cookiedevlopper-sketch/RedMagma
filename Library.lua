@@ -2850,7 +2850,6 @@ local function GetSnapGuideOffset(Name: string, SnappedValue: number, ElemDimens
 
     return SnappedValue -- LeftEdge / TopEdge
 end
-
 function Library:MakeDraggable(
     UI: GuiObject,
     DragFrame: GuiObject,
@@ -2884,6 +2883,9 @@ function Library:MakeDraggable(
             end
             if not UI.Parent then
                 TargetPos = nil
+                if IsMainWindow then
+                    Library.MascotWindowDragging = false
+                end
                 return
             end
 
@@ -2895,6 +2897,9 @@ function Library:MakeDraggable(
             if not Dragging and math.abs(DeltaX) < 0.25 and math.abs(DeltaY) < 0.25 then
                 UI.Position = TargetPos
                 TargetPos = nil
+                if IsMainWindow then
+                    Library.MascotWindowDragging = false
+                end
                 return
             end
 
@@ -2969,6 +2974,13 @@ function Library:MakeDraggable(
         FramePos = UI.Position
         Dragging = true
 
+        if IsMainWindow then
+            if Library.MascotWatchWindowGesture then
+                Library.MascotWatchWindowGesture(Input)
+            end
+            Library.MascotWindowDragging = true
+        end
+
         Changed = Input.Changed:Connect(function()
             if Input.UserInputState ~= Enum.UserInputState.End then
                 return
@@ -2976,6 +2988,10 @@ function Library:MakeDraggable(
 
             Dragging = false
             HideSnapGuides()
+
+            if IsMainWindow and not SmoothEnabled then
+                Library.MascotWindowDragging = false
+            end
 
             -- Released: finish the move right away if it is already almost there
             if TargetPos and math.abs(TargetPos.X.Offset - UI.Position.X.Offset) < 40 and math.abs(TargetPos.Y.Offset - UI.Position.Y.Offset) < 40 then
@@ -2998,6 +3014,10 @@ function Library:MakeDraggable(
         then
             Dragging = false
             HideSnapGuides()
+
+            if IsMainWindow then
+                Library.MascotWindowDragging = false
+            end
 
             if Changed and Changed.Connected then
                 Changed:Disconnect()
@@ -3066,6 +3086,10 @@ function Library:MakeDraggable(
 
         if Changed and Changed.Connected then
             Changed:Disconnect()
+        end
+
+        if IsMainWindow then
+            Library.MascotWindowDragging = false
         end
 
         if SnapGuideX then
@@ -18767,7 +18791,7 @@ function Library:CreateWindow(WindowInfo)
         end
     end
 
-    --// Execution \\--
+       --// Execution \\--
     Library:GiveSignal(SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
         Library:UpdateSearch(SearchBox.Text)
     end))
@@ -18816,6 +18840,10 @@ function Library:CreateWindow(WindowInfo)
     end))
 
     Window.MainFrame = MainFrame
+    Window.Container = Container
+    Window.Header = TitleHolder
+    Window.TopBar = TopBar
+    Window.Tabs = Tabs
     Library.Window = Window
 
     return Window
@@ -19634,6 +19662,33 @@ function Library:Unload()
 
     getgenv().Library = nil
 end
+-- avatar mascot thingy
+Library.MascotOverviewHeader = nil
+Library.MascotStartupReady = false
+Library.MascotLayoutPending = 0
+Library.MascotWindowDragging = false
+Library.MascotWatchWindowGesture = nil 
 
+function Library:InitMascot(Window, OverviewGroupbox)
+    assert(Window and Window.MainFrame, "InitMascot: Window.MainFrame missing")
+    assert(Library.WindowContainer, "InitMascot: Library.WindowContainer missing")
+    assert(Window.Tabs or Window.TabRail, "InitMascot: tab rail not exposed on Window")
+    assert(Window.Header or Window.TitleHolder, "InitMascot: header not exposed on Window")
+
+    Library.MascotOverviewHeader = OverviewGroupbox and (OverviewGroupbox.Header or OverviewGroupbox.TitleHolder) or nil
+    Library.MascotStartupReady = true
+    Library.MascotLayoutPending = 0
+    Library.MascotWindowDragging = false
+    Library.DPIScale = Library.DPIScale or 1
+    Library.Toggled = Library.Toggled or false
+    Library.Unloaded = Library.Unloaded or false
+
+    CreateAvatarMascot(
+        Window.MainFrame,
+        Library.WindowContainer,
+        Window.Header or Window.TitleHolder,
+        Window.Tabs or Window.TabRail
+    )
+end
 getgenv().Library = Library
 return Library
