@@ -20468,7 +20468,7 @@ function Library:InitMascot(Window, OverviewGroupbox)
     assert(Window.Tabs or Window.TabRail, "InitMascot: tab rail not exposed on Window")
     assert(Window.Header or Window.TitleHolder, "InitMascot: header not exposed on Window")
 
-    Library.MascotOverviewHeader = OverviewGroupbox and (OverviewGroupbox.Header or OverviewGroupbox.TitleHolder) or nil
+    Library.MascotOverviewHeader = OverviewGroupbox and (OverviewGroupbox.Holder or OverviewGroupbox.BoxHolder) or nil
     Library.MascotStartupReady = true
     Library.MascotLayoutPending = 0
     Library.MascotWindowDragging = false
