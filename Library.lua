@@ -19715,6 +19715,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         Ragdoll = 0, Impact = Vector2.zero, LastPoseVelocity = Vector2.zero,
         Perch = nil, Still = 0, Down = false, DownBlend = 0, DownSide = 1, SnapPose = false,
         GroundVX = 0, LastRadiusY = nil, Rise = nil}
+        Library._MascotState = S
     local Rig, Joints, Focus, Distance, RigHeight = nil, {}, Vector3.zero, 10, 5
     local SeatMarker
     local function ClampV(V, Max)
