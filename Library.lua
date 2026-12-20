@@ -19881,6 +19881,9 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
                     D.CanTouch = false
                     D.CanQuery = false
                     D.LocalTransparencyModifier = 0
+                    if D.Name == "HumanoidRootPart" then
+                        D.Transparency = 1
+                    end
                 elseif D:IsA("Motor6D") then
                     D.Transform = CFrame.identity
                     local N = D.Name:lower():gsub("%s+", "")
