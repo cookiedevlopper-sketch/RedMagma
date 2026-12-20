@@ -19874,14 +19874,17 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
             local Root = Model:FindFirstChild("HumanoidRootPart") or Model.PrimaryPart
             if not Root or not Root:IsA("BasePart") then Model:Destroy(); return end
             local NewJoints = {}
-            for _, D in ipairs(Model:GetDescendants()) do
+                        for _, D in ipairs(Model:GetDescendants()) do
                 if D:IsA("BasePart") then
                     D.Anchored = D == Root
                     D.CanCollide = false
                     D.CanTouch = false
                     D.CanQuery = false
                     D.LocalTransparencyModifier = 0
-                    if D.Name == "HumanoidRootPart" then
+                    local N = D.Name:lower()
+                    if D.Name == "HumanoidRootPart"
+                        or N:find("campart", 1, true)
+                        or N:find("ml_cam", 1, true) then
                         D.Transparency = 1
                     end
                 elseif D:IsA("Motor6D") then
