@@ -19906,13 +19906,25 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
                         or N:find("ml_cam", 1, true) then
                         D.Transparency = 1
                     end
-                elseif D:IsA("Motor6D") then
-                    D.Transform = CFrame.identity
-                    local N = D.Name:lower():gsub("%s+", "")
-                    local W = (N:find("root") or N:find("waist")) and 0.30 or (N:find("neck") and 0.50 or 1)
-                    local I = #NewJoints+1
-                    NewJoints[I] = {Joint=D, Base=D.C0, Name=N, Weight=W, Phase=math.sin(I*2.39996),
-                        X=0,Y=0,Z=0,WX=0,WY=0,WZ=0}
+                                elseif D:IsA("Motor6D") then
+                    local p0n = D.Part0 and D.Part0.Name:lower() or ""
+                    local p1n = D.Part1 and D.Part1.Name:lower() or ""
+                    local isHelper = p0n:find("ragdoll", 1, true) or p1n:find("ragdoll", 1, true)
+                        or p0n:find("cam", 1, true) or p1n:find("cam", 1, true)
+                        or p0n:find("fire", 1, true) or p1n:find("fire", 1, true)
+
+                    if not isHelper then
+                        D.Transform = CFrame.identity
+                        local N = D.Name:lower():gsub("%s+", "")
+                        local W = (N:find("root") or N:find("waist")) and 0.30
+                            or (N:find("neck") and 0.50)
+                            or (N:find("upper") and 0.8)
+                            or (N:find("lower") and 0.9)
+                            or 1
+                        local I = #NewJoints+1
+                        NewJoints[I] = {Joint=D, Base=D.C0, Base1=D.C1, Name=N, Weight=W, Phase=math.sin(I*2.39996),
+                            X=0,Y=0,Z=0,WX=0,WY=0,WZ=0}
+                    end
                 elseif D:IsA("Humanoid") then
                     D.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
                     D.AutoRotate = false
@@ -20199,37 +20211,48 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         S.Facing = S.Facing+(TargetFacing-S.Facing)*(1-math.exp(-7*Dt))
         local Steps=math.max(1,math.ceil(Dt*180))
         local Step=Dt/Steps
-        for _, Entry in ipairs(Joints) do
+         for _, Entry in ipairs(Joints) do
             local N=Entry.Name
             local X,Y,Z=0,0,0
             local Side=N:find("left",1,true) and -1 or 1
+
+            -- R6 names
             if N:find("shoulder",1,true) then X=Bend*0.16; Z=Side*(0.08+Bend*0.03)
             elseif N:find("elbow",1,true) then X=-0.12-Bend*0.14
-            elseif N:find("hip",1,true) then X=Bend*1.48; Z=Side*Bend*0.07
-            elseif N:find("knee",1,true) then X=-Bend*1.38
-            elseif N:find("ankle",1,true) then X=Bend*0.12
+            elseif N:find("hip",1,true) then X=Bend*1.30; Z=Side*Bend*0.07
+            elseif N:find("knee",1,true) then X=-Bend*1.22
+            elseif N:find("ankle",1,true) then X=Bend*0.10
             elseif N:find("neck",1,true) then X=0.04*math.sin(S.Clock*2); Z=-Speed*0.10
-            elseif N:find("waist",1,true) then X=Bend*0.10; Z=Speed*0.10 end
+            elseif N:find("waist",1,true) then X=Bend*0.10; Z=Speed*0.10
+            -- R15 names (only if not matched by above)
+            elseif N:find("leftupperarm",1,true) or N:find("rightupperarm",1,true) then X=Bend*0.16; Z=Side*(0.08+Bend*0.03)
+            elseif N:find("leftlowerarm",1,true) or N:find("rightlowerarm",1,true) then X=-0.12-Bend*0.14
+            elseif N:find("lefthand",1,true) or N:find("righthand",1,true) then X=0
+            elseif N:find("leftupperleg",1,true) or N:find("rightupperleg",1,true) then X=Bend*1.30; Z=Side*Bend*0.07
+            elseif N:find("leftlowerleg",1,true) or N:find("rightlowerleg",1,true) then X=-Bend*1.22
+            elseif N:find("leftfoot",1,true) or N:find("rightfoot",1,true) then X=Bend*0.10
+            end
+
             local Weight=Entry.Weight or 1
+
             if Lying or S.Rise then
                 local StandX, StandY, StandZ = X, Y, Z
-                -- Unfold the limbs progressively while the torso rolls upright.
-                if N:find("shoulder",1,true) then X=0.24+Entry.Phase*0.45; Z=Side*(0.33+0.17*Entry.Phase)
-                elseif N:find("elbow",1,true) then X=-0.32-0.22*Entry.Phase
-                elseif N:find("hip",1,true) then X=0.25+Entry.Phase*0.28; Z=Side*0.14
-                elseif N:find("knee",1,true) then X=-0.28-0.2*Entry.Phase
+                if N:find("shoulder",1,true) or N:find("upperarm",1,true) then X=0.24+Entry.Phase*0.45; Z=Side*(0.33+0.17*Entry.Phase)
+                elseif N:find("elbow",1,true) or N:find("lowerarm",1,true) then X=-0.32-0.22*Entry.Phase
+                elseif N:find("hip",1,true) or N:find("upperleg",1,true) then X=0.25+Entry.Phase*0.28; Z=Side*0.14
+                elseif N:find("knee",1,true) or N:find("lowerleg",1,true) then X=-0.28-0.2*Entry.Phase
                 elseif N:find("neck",1,true) then X=0.08; Z=0.16*S.DownSide
                 elseif N:find("waist",1,true) then Z=-0.10*S.DownSide end
                 local Blend=S.DownBlend
                 X,Y,Z=StandX+(X-StandX)*Blend, StandY+(Y-StandY)*Blend, StandZ+(Z-StandZ)*Blend
             end
+
             if S.Rise then
-                -- A floor-side hand braces; the near knee tucks before the feet take the weight.
                 local push=math.sin(math.pi*math.min(1,S.Rise.Time/RISE_SECONDS))
-                if N:find("shoulder",1,true) and Side==S.DownSide then
+                if (N:find("shoulder",1,true) or N:find("upperarm",1,true)) and Side==S.DownSide then
                     X=X-0.6*push; Z=Z+Side*0.36*push
-                elseif N:find("knee",1,true) then X=X-(Side==S.DownSide and 0.70 or 0.32)*push
-                elseif N:find("hip",1,true) then X=X+0.38*push
+                elseif N:find("knee",1,true) or N:find("lowerleg",1,true) then X=X-(Side==S.DownSide and 0.70 or 0.32)*push
+                elseif N:find("hip",1,true) or N:find("upperleg",1,true) then X=X+0.38*push
                 elseif N:find("waist",1,true) then X=X+0.22*push end
             end
             local Stiffness=S.Rise and 170 or ((Lying and S.Down) and 11 or (Limp and 5 or 105))
@@ -20266,10 +20289,6 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
     end
     Library:GiveSignal(RunService.RenderStepped:Connect(function(FrameDt)
         if not Pet.Parent or Library.Unloaded then return end
-        if Library.MascotRebuildRequested then
-            Library.MascotRebuildRequested = false
-            Rebuild(Player.Character)
-        end
         if not Main.Visible or Library.Toggled == false or not S.Ready then
             if not S.Initialized then S.StartupPoint,S.StartupMain,S.StartupStable=nil,nil,0 end
             Gesture=nil; Pet.Visible=false; S.Prev=nil; Release(nil,false); return
@@ -20513,5 +20532,6 @@ function Library:SetMascotUser(Username)
     end
     Library.MascotRebuildRequested = true
 end
+
 getgenv().Library = Library
 return Library
