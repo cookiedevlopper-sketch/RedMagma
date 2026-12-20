@@ -19842,46 +19842,57 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         end
         return Vector2.new(0,Fallback)
     end
-    local function Rebuild(Character)
+        local function Rebuild(Character)
         S.Generation = S.Generation + 1
         local Version = S.Generation
-                task.spawn(function()
+        S.Ready = false
+        task.spawn(function()
             local Model
             local TargetUserId = Player.UserId
+            print("[Mascot] Rebuilding for TargetUserId:", TargetUserId, "custom:", Library.MascotCustomUser)
 
             if Library.MascotCustomUser and Library.MascotCustomUser ~= "" then
                 local ok, uid = pcall(function()
-                    local u = Players:GetUserIdFromNameAsync(Library.MascotCustomUser)
-                    return u
+                    return Players:GetUserIdFromNameAsync(Library.MascotCustomUser)
                 end)
                 if ok and type(uid) == "number" then
                     TargetUserId = uid
                 else
-                    warn("[Mascot] Could not find Roblox user:", Library.MascotCustomUser)
+                    warn("[Mascot] Could not find user:", Library.MascotCustomUser)
                     TargetUserId = Player.UserId
                 end
             end
 
-            local usingCustom = (TargetUserId ~= Player.UserId)
+            -- Always build from TargetUserId so R15/R6/custom users work the same way
+            local ok, copy = pcall(function()
+                return Players:CreateHumanoidModelFromUserId(TargetUserId)
+            end)
+            if ok and copy then
+                Model = copy
+            end
 
-            if not usingCustom and Character then
-                Character:WaitForChild("Humanoid", 5)
-                Character:WaitForChild("HumanoidRootPart", 5)
-                local Was = Character.Archivable
-                local OK, Copy = pcall(function()
+            -- Fallback: if CreateHumanoidModelFromUserId failed and we want our own character, clone Character
+            if not Model and TargetUserId == Player.UserId and Character then
+                pcall(function()
+                    Character:WaitForChild("Humanoid", 3)
+                    Character:WaitForChild("HumanoidRootPart", 3)
+                    local was = Character.Archivable
                     Character.Archivable = true
-                    return Character:Clone()
+                    local cloned = Character:Clone()
+                    Character.Archivable = was
+                    Model = cloned
                 end)
-                pcall(function() Character.Archivable = Was end)
-                if OK then Model = Copy end
             end
-            if Model and not (Model:FindFirstChild("HumanoidRootPart") or Model.PrimaryPart) then Model:Destroy(); Model=nil end
+
             if not Model then
-                local OK, Copy = pcall(function() return Players:CreateHumanoidModelFromUserId(TargetUserId) end)
-                if OK then Model = Copy end
+                warn("[Mascot] Failed to create model for", TargetUserId)
+                return
             end
-            if not Model then return end
-            if Version ~= S.Generation or Library.Unloaded or not Pet.Parent then Model:Destroy(); return end
+            if Version ~= S.Generation or Library.Unloaded or not Pet.Parent then
+                Model:Destroy()
+                return
+            end
+
             for _, D in ipairs(Model:GetDescendants()) do
                 if D:IsA("LuaSourceContainer") or D:IsA("Tool") or D:IsA("Animator") or D:IsA("BodyMover")
                     or D:IsA("ParticleEmitter") or D:IsA("Trail") or D:IsA("Beam") or D:IsA("Sound")
@@ -19890,20 +19901,31 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
                     D:Destroy()
                 end
             end
+
             local Root = Model:FindFirstChild("HumanoidRootPart") or Model.PrimaryPart
-            if not Root or not Root:IsA("BasePart") then Model:Destroy(); return end
+            if not Root or not Root:IsA("BasePart") then
+                Model:Destroy()
+                return
+            end
+
             local NewJoints = {}
-                        for _, D in ipairs(Model:GetDescendants()) do
+            for _, D in ipairs(Model:GetDescendants()) do
                 if D:IsA("BasePart") then
+                    local pn = D.Name:lower()
+                    local isHelper = pn:find("ragdoll", 1, true)
+                        or pn:find("campart", 1, true)
+                        or pn:find("ml_cam", 1, true)
+                        or pn:find("fireplayer", 1, true)
+
                     D.Anchored = D == Root
                     D.CanCollide = false
                     D.CanTouch = false
                     D.CanQuery = false
                     D.LocalTransparencyModifier = 0
-                    local N = D.Name:lower()
-                    if D.Name == "HumanoidRootPart"
-                        or N:find("campart", 1, true)
-                        or N:find("ml_cam", 1, true) then
+
+                    if isHelper then
+                        D.Transparency = 1
+                    elseif D.Name == "HumanoidRootPart" then
                         D.Transparency = 1
                     end
                 elseif D:IsA("Motor6D") then
@@ -19932,6 +19954,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
                     pcall(function() D.EvaluateStateMachine = false end)
                 end
             end
+
             Model.PrimaryPart = Root
             Model:PivotTo(CFrame.new())
             Model.Parent = World
@@ -19939,11 +19962,11 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
             local Extent = math.max(Size.X, Size.Y, Size.Z, 1)
             Focus = CF.Position
             RigHeight = Size.Y
-            -- Use the hip pivot to put the seated body on the edge while the legs hang over it.
+
             local HipSum, HipCount = Vector3.zero, 0
             for _, Entry in ipairs(NewJoints) do
                 local Joint = Entry.Joint
-                if Entry.Name:find("hip", 1, true) and Joint.Part0 then
+                if (Entry.Name:find("hip", 1, true) or Entry.Name:find("upperleg", 1, true)) and Joint.Part0 then
                     HipSum = HipSum + Joint.Part0.CFrame:PointToWorldSpace(Entry.Base.Position)
                     HipCount = HipCount + 1
                 end
@@ -19951,6 +19974,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
             SeatMarker = HipCount > 0 and HipSum / HipCount - Vector3.new(0, Size.Y * 0.035, 0) or nil
             S.SnapPose = S.Perch ~= nil
             Distance = Extent / (2*math.tan(math.rad(Cam.FieldOfView/2))) * 1.43 + Size.Z/2
+
             if Rig then Rig:Destroy() end
             Rig, Joints = Model, NewJoints
             S.Ready = true
