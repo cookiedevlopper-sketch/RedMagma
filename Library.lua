@@ -19723,49 +19723,6 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         Library._MascotState = S
     local Rig, Joints, Focus, Distance, RigHeight = nil, {}, Vector3.zero, 10, 5
     local SeatMarker
-        local function ConvertToR6(Model, UserId)
-        if not Model then return end
-
-        -- Check if model is already standard R6 without game junk
-        local hasR15 = Model:FindFirstChild("UpperTorso") ~= nil or Model:FindFirstChild("LowerTorso") ~= nil
-        local hasCustomJunk = false
-        for _, d in ipairs(Model:GetDescendants()) do
-            local n = d.Name:lower()
-            if n:find("ragdoll", 1, true) or n:find("campart", 1, true) or n:find("ml_cam", 1, true) or n:find("fireplayer", 1, true) then
-                hasCustomJunk = true
-                break
-            end
-        end
-        if not hasR15 and not hasCustomJunk then
-            return -- already fine R6
-        end
-
-        -- Ask Roblox for a proper R6 model using their real description
-        local success, R6Model = pcall(function()
-            local desc = Players:GetHumanoidDescriptionFromUserId(UserId)
-            return Players:CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R6)
-        end)
-
-        if not success or not R6Model then
-            return -- fall back to whatever we had
-        end
-
-        -- Swap contents: destroy old parts, move R6 parts into Model
-        local Humanoid = Model:FindFirstChildOfClass("Humanoid")
-
-        for _, d in ipairs(Model:GetDescendants()) do
-            if d ~= Humanoid then
-                d:Destroy()
-            end
-        end
-        if Humanoid then Humanoid:Destroy() end
-
-        for _, d in ipairs(R6Model:GetChildren()) do
-            d.Parent = Model
-        end
-
-        Model.PrimaryPart = Model:FindFirstChild("HumanoidRootPart")
-    end
     local function ClampV(V, Max)
         return V.Magnitude > Max and V.Unit * Max or V
     end
@@ -19919,14 +19876,11 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
                 if OK then Model = Copy end
             end
             if Model and not (Model:FindFirstChild("HumanoidRootPart") or Model.PrimaryPart) then Model:Destroy(); Model=nil end
-                             if not Model then
+            if not Model then
                 local OK, Copy = pcall(function() return Players:CreateHumanoidModelFromUserId(TargetUserId) end)
                 if OK then Model = Copy end
             end
             if not Model then return end
-            if Version ~= S.Generation or Library.Unloaded or not Pet.Parent then Model:Destroy(); return end
-
-            pcall(ConvertToR6, Model, TargetUserId)
             if Version ~= S.Generation or Library.Unloaded or not Pet.Parent then Model:Destroy(); return end
             for _, D in ipairs(Model:GetDescendants()) do
                 if D:IsA("LuaSourceContainer") or D:IsA("Tool") or D:IsA("Animator") or D:IsA("BodyMover")
