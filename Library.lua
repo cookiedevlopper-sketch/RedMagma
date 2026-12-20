@@ -2878,7 +2878,10 @@ function Library:MakeDraggable(
 
     if SmoothEnabled then
         SmoothConnection = RunService.RenderStepped:Connect(function(DeltaTime)
-            if not TargetPos then
+                        if not TargetPos then
+                if not Dragging and IsMainWindow then
+                    Library.MascotWindowDragging = false
+                end
                 return
             end
             if not UI.Parent then
@@ -2989,7 +2992,7 @@ function Library:MakeDraggable(
             Dragging = false
             HideSnapGuides()
 
-            if IsMainWindow and not SmoothEnabled then
+                        if IsMainWindow and (not SmoothEnabled or not TargetPos) then
                 Library.MascotWindowDragging = false
             end
 
