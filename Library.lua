@@ -19671,7 +19671,7 @@ Library.MascotStartupReady = false
 Library.MascotLayoutPending = 0
 Library.MascotWindowDragging = false
 Library.MascotWatchWindowGesture = nil 
-Library.MascotCustomUser = nil -- string username or nil
+Library.MascotCustomUser = nil 
 Library.MascotRebuildRequested = false
 
 
@@ -19749,7 +19749,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         S.Rise = nil
         S.Down = true
         S.Impact = ClampV(S.Impact + Impulse, 2200)
-                for _, E in ipairs(Joints) do
+        for _, E in ipairs(Joints) do
             local Side = E.Name:find("left",1,true) and -1 or 1
             local Weight = E.Weight or 1
             local Kick = math.clamp(Impulse.Magnitude/85,0,20)*Weight
@@ -19845,8 +19845,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
     local function Rebuild(Character)
         S.Generation = S.Generation + 1
         local Version = S.Generation
-
-        task.spawn(function()
+                task.spawn(function()
             local Model
             local TargetUserId = Player.UserId
 
@@ -19894,50 +19893,26 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
             local Root = Model:FindFirstChild("HumanoidRootPart") or Model.PrimaryPart
             if not Root or not Root:IsA("BasePart") then Model:Destroy(); return end
             local NewJoints = {}
-                for _, D in ipairs(Model:GetDescendants()) do
-                    if D:IsA("BasePart") then
-                    local pn = D.Name:lower()
-                    local isHelper = pn:find("ragdoll", 1, true)
-                        or pn:find("campart", 1, true)
-                        or pn:find("ml_cam", 1, true)
-                        or pn:find("fireplayer", 1, true)
-
+                        for _, D in ipairs(Model:GetDescendants()) do
+                if D:IsA("BasePart") then
                     D.Anchored = D == Root
                     D.CanCollide = false
                     D.CanTouch = false
                     D.CanQuery = false
                     D.LocalTransparencyModifier = 0
-
-                    if isHelper then
-                        D.Transparency = 1
-                        D.CanCollide = false
-                        D.CanTouch = false
-                        D.CanQuery = false
-                    elseif D.Name == "HumanoidRootPart" then
+                    local N = D.Name:lower()
+                    if D.Name == "HumanoidRootPart"
+                        or N:find("campart", 1, true)
+                        or N:find("ml_cam", 1, true) then
                         D.Transparency = 1
                     end
                 elseif D:IsA("Motor6D") then
-                    local parent0 = D.Part0
-                    local parent1 = D.Part1
-                    local p0Name = parent0 and parent0.Name:lower() or ""
-                    local p1Name = parent1 and parent1.Name:lower() or ""
-
-                    -- Skip helper/ragdoll/camera rig joints so they don't distort the body
-                    local isHelper = p0Name:find("ragdoll", 1, true)
-                        or p1Name:find("ragdoll", 1, true)
-                        or p0Name:find("cam", 1, true)
-                        or p1Name:find("cam", 1, true)
-                        or p0Name:find("fire", 1, true)
-                        or p1Name:find("fire", 1, true)
-
-                    if not isHelper then
-                        D.Transform = CFrame.identity
-                        local N = D.Name:lower():gsub("%s+", "")
-                        local W = (N:find("root") or N:find("waist")) and 0.30 or (N:find("neck") and 0.50 or 1)
-                        local I = #NewJoints+1
-                        NewJoints[I] = {Joint=D, Base=D.C0, Name=N, Weight=W, Phase=math.sin(I*2.39996),
-                            X=0,Y=0,Z=0,WX=0,WY=0,WZ=0}
-                    end
+                    D.Transform = CFrame.identity
+                    local N = D.Name:lower():gsub("%s+", "")
+                    local W = (N:find("root") or N:find("waist")) and 0.30 or (N:find("neck") and 0.50 or 1)
+                    local I = #NewJoints+1
+                    NewJoints[I] = {Joint=D, Base=D.C0, Name=N, Weight=W, Phase=math.sin(I*2.39996),
+                        X=0,Y=0,Z=0,WX=0,WY=0,WZ=0}
                 elseif D:IsA("Humanoid") then
                     D.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
                     D.AutoRotate = false
@@ -20054,7 +20029,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         S.Inside = InRect(S.Position, Rect(Content), 0)
         S.Velocity = Throw and ClampV(velocity,1800) or Vector2.zero
         local Scale=math.clamp(Library.DPIScale or 1,0.65,1.55)
-        local Size=math.floor(133*Scale+0.5)
+        local Size=math.floor(102*Scale+0.5)
         local RX,RY=radii(Size)
         if Throw and S.Velocity.Magnitude < 180 then
             local point = overviewSeatPoint()
@@ -20260,7 +20235,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
             local Stiffness=S.Rise and 170 or ((Lying and S.Down) and 11 or (Limp and 5 or 105))
             local Damping=S.Rise and 21 or ((Lying and S.Down) and 5.5 or (Limp and 2.0 or 19))
             local FX,FY,FZ=0,0,0
-            if Limp and not Lying then
+                if Limp and not Lying then
                 FX=math.clamp(-Accel.Y/95+S.Spin*2.8*Entry.Phase,-80,80)*Weight
                 FZ=math.clamp(Accel.X/75-S.Spin*6.5,-95,95)*Weight
                 FY=math.clamp(Accel.X/220*Entry.Phase,-35,35)*Weight
@@ -20301,7 +20276,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         end
         local D=math.clamp(FrameDt,1/360,0.12)
         local Scale=math.clamp(Library.DPIScale or 1,0.65,1.55)
-        local Size=math.floor(133*Scale+0.5)
+        local Size=math.floor(102*Scale+0.5)
         local RX,RY=radii(Size)
         local RootPos,RootSize=ScreenGui.AbsolutePosition,ScreenGui.AbsoluteSize
         local Screen={L=RootPos.X,T=RootPos.Y,R=RootPos.X+RootSize.X,B=RootPos.Y+RootSize.Y}
@@ -20507,6 +20482,7 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         Pet.Visible=true
     end))
 end
+
 function Library:InitMascot(Window, OverviewGroupbox)
     assert(Window and Window.MainFrame, "InitMascot: Window.MainFrame missing")
     assert(Library.WindowContainer, "InitMascot: Library.WindowContainer missing")
@@ -20537,6 +20513,5 @@ function Library:SetMascotUser(Username)
     end
     Library.MascotRebuildRequested = true
 end
-
 getgenv().Library = Library
 return Library
