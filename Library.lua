@@ -19842,14 +19842,13 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
         end
         return Vector2.new(0,Fallback)
     end
-        local function Rebuild(Character)
+           local function Rebuild(Character)
         S.Generation = S.Generation + 1
         local Version = S.Generation
         S.Ready = false
         task.spawn(function()
             local Model
             local TargetUserId = Player.UserId
-            print("[Mascot] Rebuilding for TargetUserId:", TargetUserId, "custom:", Library.MascotCustomUser)
 
             if Library.MascotCustomUser and Library.MascotCustomUser ~= "" then
                 local ok, uid = pcall(function()
@@ -19863,13 +19862,12 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
                 end
             end
 
+            print("[Mascot] Rebuild fired. TargetUserId =", TargetUserId, "Custom =", Library.MascotCustomUser)
             -- Always build from TargetUserId so R15/R6/custom users work the same way
-            local ok, copy = pcall(function()
-                return Players:CreateHumanoidModelFromUserId(TargetUserId)
-            end)
-            if ok and copy then
-                Model = copy
-            end
+            if not Model then
+    local OK, Copy = pcall(function() return Players:CreateHumanoidModelFromUserId(TargetUserId) end)
+    if OK then Model = Copy end
+end
 
             -- Fallback: if CreateHumanoidModelFromUserId failed and we want our own character, clone Character
             if not Model and TargetUserId == Player.UserId and Character then
@@ -20324,6 +20322,10 @@ local function CreateAvatarMascot(Main, Content, Header, Rail)
     end
     Library:GiveSignal(RunService.RenderStepped:Connect(function(FrameDt)
         if not Pet.Parent or Library.Unloaded then return end
+        if Library.MascotRebuildRequested then
+            Library.MascotRebuildRequested = false
+            Rebuild(Player.Character)
+        end
         if not Main.Visible or Library.Toggled == false or not S.Ready then
             if not S.Initialized then S.StartupPoint,S.StartupMain,S.StartupStable=nil,nil,0 end
             Gesture=nil; Pet.Visible=false; S.Prev=nil; Release(nil,false); return
@@ -20558,7 +20560,6 @@ function Library:InitMascot(Window, OverviewGroupbox)
         Window.Tabs or Window.TabRail
     )
 end
-
 function Library:SetMascotUser(Username)
     if not Username or Username == "" then
         Library.MascotCustomUser = nil
@@ -20566,6 +20567,10 @@ function Library:SetMascotUser(Username)
         Library.MascotCustomUser = tostring(Username)
     end
     Library.MascotRebuildRequested = true
+    if getgenv().Library and getgenv().Library ~= Library then
+        getgenv().Library.MascotCustomUser = Library.MascotCustomUser
+        getgenv().Library.MascotRebuildRequested = true
+    end
 end
 
 getgenv().Library = Library
