@@ -19926,7 +19926,7 @@ end
                     elseif D.Name == "HumanoidRootPart" then
                         D.Transparency = 1
                     end
-                elseif D:IsA("Motor6D") then
+                                elseif D:IsA("Motor6D") then
                     local p0n = D.Part0 and D.Part0.Name:lower() or ""
                     local p1n = D.Part1 and D.Part1.Name:lower() or ""
                     local isHelper = p0n:find("ragdoll", 1, true) or p1n:find("ragdoll", 1, true)
@@ -20279,23 +20279,41 @@ end
                 elseif isWaist then X=X+0.22*push end
             end
 
-            local Stiffness=S.Rise and 170 or ((Lying and S.Down) and 11 or (Limp and 5 or 105))
-            local Damping=S.Rise and 21 or ((Lying and S.Down) and 5.5 or (Limp and 2.0 or 19))
+                        local IsR15Joint = N:find("upperarm",1,true) or N:find("lowerarm",1,true)
+                or N:find("upperleg",1,true) or N:find("lowerleg",1,true)
+                or N:find("wrist",1,true) or N:find("foot",1,true)
+                or N:find("waist",1,true) or N:find("neck",1,true)
+
+            local Stiffness, Damping
+            if S.Rise then
+                Stiffness, Damping = 170, 21
+            elseif Lying and S.Down then
+                Stiffness, Damping = 9, 4.5
+            elseif Limp then
+                if IsR15Joint then
+                    Stiffness, Damping = 3.5, 1.5
+                else
+                    Stiffness, Damping = 5, 2.0
+                end
+            else
+                Stiffness, Damping = 105, 19
+            end
             local FX,FY,FZ=0,0,0
 
             if Limp and not Lying then
                 local phase = Entry.Phase
-                FX=math.clamp(-Accel.Y/95+S.Spin*2.8*phase,-80,80)*Weight
-                FZ=math.clamp(Accel.X/75-S.Spin*6.5,-95,95)*Weight
-                FY=math.clamp(Accel.X/220*phase,-35,35)*Weight
+                local ForceMult = IsR15Joint and 1.35 or 1
+                FX=math.clamp((-Accel.Y/95+S.Spin*2.8*phase)*ForceMult,-95,95)*Weight
+                FZ=math.clamp((Accel.X/75-S.Spin*6.5)*ForceMult,-110,110)*Weight
+                FY=math.clamp(Accel.X/220*phase*ForceMult,-40,40)*Weight
                 X=X+math.sin(S.Angle)*Side*0.24*Weight
                 Z=Z+math.sin(S.Angle)*0.55*Weight
             end
 
             local Limit=(Weight<0.6 and 0.95 or 2.45)
-            -- Keep R15 elbows/knees from folding through the body
-            if isElbow or isKnee then Limit = Limit * 0.85 end
-            if isWaist or isNeck then Limit = Limit * 0.65 end
+            if isElbow or isKnee then Limit = Limit * 0.95 end
+            if isWaist or isNeck then Limit = Limit * 0.75 end
+            if N:find("wrist",1,true) then Limit = Limit * 1.1 end
 
             if S.SnapPose then Entry.X,Entry.Y,Entry.Z=X,Y,Z; Entry.WX,Entry.WY,Entry.WZ=0,0,0 end
 
